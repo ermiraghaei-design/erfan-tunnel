@@ -186,7 +186,7 @@ function countPorts() {
 }
 fields.ports.oninput=countPorts;
 $('preset').onclick=()=>{
-  fields.ports.value=[...new Set([...portValues(),...preset.split(',')])].join(',');
+  fields.ports.value=[...new Set([...portValues(),...preset.split(',')])].join(', ');
   countPorts();
 };
 const localEdit=()=>editing && state?.role==='iran';
@@ -219,7 +219,7 @@ function openForm(link=null){
     'برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.';
   if(link){
     fields.host.value=link.host;
-    fields.ports.value=link.ports || '';
+    fields.ports.value=(link.ports || '').split(',').join(', ');
     fields.protocol.value=link.protocol || 'tcp';
   }
   countPorts();

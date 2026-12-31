@@ -58,6 +58,7 @@ type status struct {
 }
 type node struct {
 	c             config
+	dir           string
 	mu            sync.Mutex
 	links         map[string]storedLink
 	probes        map[string]*probe
@@ -70,13 +71,13 @@ type node struct {
 
 func newNode(c config) *node {
 	return &node{
-		c: c, links: make(map[string]storedLink), probes: make(map[string]*probe),
+		c: c, dir: state, links: make(map[string]storedLink), probes: make(map[string]*probe),
 		issues: make(map[string]string), forwards: make(map[string]forwards),
 		forwardIssues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1),
 	}
 }
-func (l link) dev() string  { return "et" + l.ID }
-func (l link) file() string { return filepath.Join(state, l.ID+".link") }
+func (l link) dev() string            { return "et" + l.ID }
+func (n *node) file(id string) string { return filepath.Join(n.dir, id+".link") }
 func (l link) ips(role string) (string, string) {
 	base := l.Slot * 4
 	a := fmt.Sprintf("10.203.%d.%d", base/256, base%256+1)
@@ -120,7 +121,7 @@ func (n *node) applyForwards(s storedLink, persist bool) error {
 	}
 	save := func() error {
 		if persist {
-			return writeJSON(s.file(), s)
+			return writeJSON(n.file(s.ID), s)
 		}
 		return nil
 	}
@@ -171,13 +172,13 @@ func (n *node) add(s storedLink) error {
 	return nil
 }
 func (n *node) restore() error {
-	paths, err := filepath.Glob(state + "/*.link")
+	paths, err := filepath.Glob(filepath.Join(n.dir, "*.link"))
 	if err != nil {
 		return err
 	}
 	for _, path := range paths {
 		var s storedLink
-		if e := readJSON(path, &s); e != nil || !s.valid() || path != s.file() || n.conflict(s.link) {
+		if e := readJSON(path, &s); e != nil || !s.valid() || path != n.file(s.ID) || n.conflict(s.link) {
 			log.Printf("Ignoring invalid link file: %s", path)
 			continue
 		}
@@ -209,7 +210,7 @@ func (n *node) remove(id string) error {
 		p.close()
 		delete(n.probes, id)
 	}
-	if err := os.Remove(s.file()); err != nil {
+	if err := os.Remove(n.file(s.ID)); err != nil {
 		return err
 	}
 	delete(n.links, id)
@@ -295,24 +296,25 @@ func control(payload []byte) (string, error) {
 	}
 	return r.PublicKey, nil
 }
+func (n *node) stopLinks() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for id, s := range n.links {
+		n.forwards[id].close()
+		if p := n.probes[id]; p != nil {
+			p.close()
+		}
+		if err := down(s); err != nil {
+			log.Print(err)
+		}
+	}
+}
 func serve(c config) error {
 	n := newNode(c)
 	if err := n.restore(); err != nil {
 		return err
 	}
-	defer func() {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		for id, s := range n.links {
-			n.forwards[id].close()
-			if p := n.probes[id]; p != nil {
-				p.close()
-			}
-			if err := down(s); err != nil {
-				log.Print(err)
-			}
-		}
-	}()
+	defer n.stopLinks()
 	var listener net.Listener
 	var server *http.Server
 	if c.Port != 0 {

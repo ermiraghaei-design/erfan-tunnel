@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -26,7 +27,7 @@ func TestPrivateEcho(t *testing.T) {
 	io.Copy(io.Discard, os.Stdin)
 }
 
-func checkBatchOverWireGuard(t *testing.T, s storedLink) {
+func checkBatchOverWireGuard(t *testing.T) {
 	t.Helper()
 	// Spawn the destination services in the opposite namespace on the tunnel IP only.
 	cmd := exec.Command("ip", "netns", "exec", "et-abroad", os.Args[0], "-test.run=^TestPrivateEcho$")
@@ -58,16 +59,41 @@ func checkBatchOverWireGuard(t *testing.T, s storedLink) {
 		}
 		t.Fatal("echo services failed to start")
 	}
-	n := newNode(config{Role: "iran", Port: 14563})
-	s.forwardSpec = forwardSpec{Ports: examplePorts, Protocol: "both"}
-	if err = n.applyForwards(s, false); err != nil {
-		t.Fatal(err)
-	}
-	defer n.forwards[s.ID].close()
 	for _, port := range strings.Split(examplePorts, ",") {
 		checkRelays(t, "127.0.0.1", port)
 	}
 	t.Log("All 14 TCP and UDP ports passed across WireGuard")
+}
+
+func saveBatchFromPanel(t *testing.T, n *node, id, ports string) {
+	t.Helper()
+	secret := token(18)
+	n.c.User = "admin"
+	n.c.Salt = random(16)
+	n.c.Hash = passwordHash(secret, n.c.Salt)
+	handler := newHandler(n)
+	cookie := ""
+	post := func(action string, body map[string]string) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest("POST", "https://example.test/api/"+action, strings.NewReader(string(data)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Erfan", "1")
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("panel %s failed: %s", action, res.Body.String())
+		}
+		return res
+	}
+	login := post("login", map[string]string{"user": "admin", "password": secret})
+	cookie = strings.Split(login.Header().Get("Set-Cookie"), ";")[0]
+	post("ports", map[string]string{"id": id, "ports": ports, "protocol": "both"})
+	if n.links[id].Ports != ports {
+		t.Fatal("incorrect list")
+	}
 }
 
 // Run only in the isolated CI namespace. The other end runs the installed unit.
@@ -96,14 +122,14 @@ func TestKernelPair(t *testing.T) {
 			l.Host = outer
 			l.PeerKey = key
 			s := storedLink{l, priv.String()}
-			if err = up(s, "iran"); err != nil {
+			dir := t.TempDir()
+			iran := newNode(config{Role: "iran", Port: 14563})
+			iran.dir = dir
+			if err = iran.add(s); err != nil {
 				t.Fatal(err)
 			}
-			defer func() {
-				if err := down(s); err != nil {
-					t.Error(err)
-				}
-			}()
+			defer func() { iran.stopLinks() }()
+			saveBatchFromPanel(t, iran, l.ID, examplePorts)
 			check := func() {
 				t.Helper()
 				m, e := measure(l.ips("iran"))
@@ -116,7 +142,7 @@ func TestKernelPair(t *testing.T) {
 					t.Fatal(st)
 				}
 				t.Log("WireGuard handshake, UDP echo and TCP transfer passed")
-				checkBatchOverWireGuard(t, s)
+				checkBatchOverWireGuard(t)
 			}
 			check()
 			if err := exec.Command("systemctl", "restart", unit).Run(); err != nil {
@@ -125,11 +151,24 @@ func TestKernelPair(t *testing.T) {
 			if _, err = control([]byte("{}")); err != nil {
 				t.Fatal(err)
 			}
-			if err := up(s, "iran"); err != nil {
+			iran.stopLinks()
+			iran = newNode(config{Role: "iran", Port: 14563})
+			iran.dir = dir
+			if err := iran.restore(); err != nil {
 				t.Fatal(err)
+			}
+			if len(iran.forwards[l.ID]) != 28 {
+				t.Fatalf("did not restore all ports: %v", iran.forwardIssues)
 			}
 			time.Sleep(300 * time.Millisecond)
 			check()
+			saveBatchFromPanel(t, iran, l.ID, "")
+			if len(iran.forwards[l.ID]) != 0 {
+				t.Fatal("forwarding still enabled")
+			}
+			if err := iran.remove(l.ID); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
