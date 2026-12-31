@@ -40,7 +40,7 @@ func (n *node) upLocal(l link, src, dst, parent string) error {
 		index = uint32(base.Attrs().Index)
 	} else {
 		routes, err := netlink.RouteGet(remote)
-		if err != nil || len(routes) == 0 || routes[0].LinkIndex == 0 {
+		if err != nil || len(routes) == 0 || routes[0].LinkIndex == 0 || routes[0].Type == unix.RTN_LOCAL {
 			return errors.New("مسیر خروجی IPv4 سرور مقابل مشخص نیست")
 		}
 		index = uint32(routes[0].LinkIndex)

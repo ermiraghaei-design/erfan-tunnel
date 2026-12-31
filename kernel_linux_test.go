@@ -195,19 +195,19 @@ func TestLocalPair(t *testing.T) {
 	if os.Getenv("ERFAN_NETNS_TEST") != "yes" {
 		t.Skip("requires scripts/smoke.sh")
 	}
-	n := newNode(config{Role: "iran", IP: "192.0.2.1", Port: 14563})
+	n := newNode(config{Role: "iran", IP: "192.0.2.2", Port: 14563})
 	n.dir = t.TempDir()
 	defer n.stopLinks()
 	for i, kind := range []string{ipip, nestedIP, sit, gre, gre6} {
-		l := link{ID: fmt.Sprintf("%012x", i+1), Host: "192.0.2.2", Kind: kind, Slot: i + 100}
+		l := link{ID: fmt.Sprintf("%012x", i+1), Host: "192.0.2.1", Kind: kind, Slot: i + 100}
 		l.MTU = l.maxMTU()
 		l.Source = n.c.IP
 		if kind == ipip {
 			l.Slot = n.underlay(l).Slot
 		}
 		remote := l
-		remote.Host = "192.0.2.1"
-		remote.Source = "192.0.2.2"
+		remote.Host = l.Source
+		remote.Source = l.Host
 		data, _ := json.Marshal(request{Action: "add", Link: remote})
 		if _, err := control(data); err != nil {
 			t.Fatalf("%s: %v", kind, err)

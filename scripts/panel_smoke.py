@@ -32,7 +32,7 @@ def expect(pattern):
     return data
 
 
-for prompt, value in [(b"Abroad.*: ", b"2"), (b"IPv6.*: ", b"192.0.2.2"),
+for prompt, value in [(b"Abroad.*: ", b"2"), (b"IPv6.*: ", b"192.0.2.1"),
                       (b"14563.*: ", b""), (b"admin.*: ", b""), (b"generate.*: ", b"")]:
     expect(prompt)
     time.sleep(0.06)
