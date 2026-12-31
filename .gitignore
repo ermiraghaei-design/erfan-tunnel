@@ -1,0 +1,9 @@
+/dist/
+/erfan-tunnel
+*.exe
+*.test
+.env
+*.key
+*.pem
+*.log
+node_modules/

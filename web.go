@@ -1,0 +1,241 @@
+package main
+
+import (
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed ui/*
+var assets embed.FS
+
+type authState struct {
+	mu       sync.Mutex
+	sessions map[string]time.Time
+	failures map[string][]time.Time
+	slots    chan struct{}
+}
+
+const cookieName = "__Host-erfan"
+
+func (a *authState) allow(ip string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for k, attempts := range a.failures {
+		if now.Sub(attempts[len(attempts)-1]) >= time.Minute {
+			delete(a.failures, k)
+		}
+	}
+	if len(a.failures) >= 4096 {
+		return false
+	}
+	attempts := a.failures[ip]
+	for len(attempts) > 0 && now.Sub(attempts[0]) >= time.Minute {
+		attempts = attempts[1:]
+	}
+	if len(attempts) >= 5 {
+		return false
+	}
+	a.failures[ip] = append(attempts, now)
+	return true
+}
+func (a *authState) session(w http.ResponseWriter, r *http.Request, action string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for id, expires := range a.sessions {
+		if !expires.After(now) {
+			delete(a.sessions, id)
+		}
+	}
+	cookie := &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	switch action {
+	case "login":
+		if len(a.sessions) >= 64 {
+			for id := range a.sessions {
+				delete(a.sessions, id)
+				break
+			}
+		}
+		cookie.Value = token(32)
+		cookie.MaxAge = 8 * 3600
+		a.sessions[cookie.Value] = now.Add(8 * time.Hour)
+		http.SetCookie(w, cookie)
+		return true
+	default:
+		existing, err := r.Cookie(cookieName)
+		if err != nil {
+			return false
+		}
+		_, ok := a.sessions[existing.Value]
+		if ok && action == "logout" {
+			delete(a.sessions, existing.Value)
+			cookie.MaxAge = -1
+			http.SetCookie(w, cookie)
+		}
+		return ok
+	}
+}
+func respond(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, code int, message string) {
+	respond(w, code, map[string]string{"error": message})
+}
+func decode(w http.ResponseWriter, r *http.Request, dest any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dest) != nil || dec.Decode(new(any)) != io.EOF {
+		fail(w, 400, "درخواست معتبر نیست.")
+		return false
+	}
+	return true
+}
+func (a *authState) login(w http.ResponseWriter, r *http.Request, c config) {
+	var body struct {
+		User     string
+		Password string
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !a.allow(ip) {
+		fail(w, 429, "یک دقیقه دیگر دوباره تلاش کنید.")
+		return
+	}
+	select {
+	case a.slots <- struct{}{}:
+		defer func() { <-a.slots }()
+	default:
+		fail(w, 429, "چند لحظه دیگر تلاش کنید.")
+		return
+	}
+	if subtle.ConstantTimeCompare(passwordHash(body.Password, c.Salt), c.Hash) != 1 || body.User != c.User {
+		fail(w, 401, "نام کاربری یا رمز اشتباه است.")
+		return
+	}
+	a.mu.Lock()
+	delete(a.failures, ip)
+	a.mu.Unlock()
+	a.session(w, r, "login")
+	respond(w, 200, struct{}{})
+}
+func newHandler(n *node) http.Handler {
+	a := &authState{sessions: map[string]time.Time{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
+	files, _ := fs.Sub(assets, "ui")
+	static := http.FileServer(http.FS(files))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'")
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			static.ServeHTTP(w, r)
+			return
+		}
+		op := strings.TrimPrefix(r.URL.Path, "/api/")
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if r.Method != "POST" || media != "application/json" || r.Header.Get("X-Erfan") != "1" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "https://"+r.Host) {
+			fail(w, 403, "درخواست مجاز نیست.")
+			return
+		}
+		if op == "login" {
+			a.login(w, r, n.c)
+			return
+		}
+		if !a.session(w, r, op) {
+			fail(w, 401, "وارد حساب شوید.")
+			return
+		}
+		switch op {
+		case "logout":
+			respond(w, 200, struct{}{})
+		case "state":
+			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "links": n.snapshot()})
+		case "fingerprint", "add":
+			var in target
+			if !decode(w, r, &in) {
+				return
+			}
+			if err := in.validate(n.c, op == "add"); err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			select {
+			case n.pending <- struct{}{}:
+				defer func() { <-n.pending }()
+			default:
+				fail(w, 409, "درخواست دیگری در جریان است.")
+				return
+			}
+			if op == "fingerprint" {
+				_, fp, err := connect(in, true)
+				if err != nil {
+					fail(w, 400, err.Error())
+					return
+				}
+				respond(w, 200, map[string]string{"fingerprint": fp})
+				return
+			}
+			id, err := n.provision(r.Context(), in)
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			respond(w, 200, map[string]string{"id": id})
+		case "test", "remove":
+			var body struct{ ID string }
+			if !decode(w, r, &body) {
+				return
+			}
+			if !validID.MatchString(body.ID) {
+				fail(w, 400, "شناسه اشتباه است.")
+				return
+			}
+			select {
+			case n.measuring <- struct{}{}:
+				defer func() { <-n.measuring }()
+			default:
+				fail(w, 409, "آزمایش در جریان است.")
+				return
+			}
+			if op == "remove" {
+				if err := n.remove(body.ID); err != nil {
+					fail(w, 400, err.Error())
+					return
+				}
+				respond(w, 200, struct{}{})
+				return
+			}
+			n.mu.Lock()
+			s, ok := n.links[body.ID]
+			active := n.probes[body.ID] != nil
+			n.mu.Unlock()
+			if !ok || !active {
+				fail(w, 400, "تونل فعال نیست.")
+				return
+			}
+			m, err := measure(s.ips(n.c.Role))
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			respond(w, 200, m)
+		default:
+			fail(w, 404, "درخواست پیدا نشد.")
+		}
+	})
+}
