@@ -222,7 +222,12 @@ func TestLocalPair(t *testing.T) {
 			t.Fatalf("%s: %v", kind, err)
 		}
 		a, b := l.ips("iran")
+		t.Log(kind, a, b)
 		if _, err := measure(a, b); err != nil {
+			for _, args := range [][]string{{"-d", "-s", "link", "show", "dev", n.device(l)}, {"route", "get", b}, {"netns", "exec", "et-abroad", "ip", "-d", "-s", "link", "show", "dev", n.device(l)}, {"netns", "exec", "et-abroad", "ip", "route", "get", a}} {
+				data, _ := exec.Command("ip", args...).CombinedOutput()
+				t.Log(string(data))
+			}
 			t.Fatalf("%s: %v", kind, err)
 		}
 		if err := n.setLocalEnabled(l.ID, false); err != nil {

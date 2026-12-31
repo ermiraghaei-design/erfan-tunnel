@@ -38,15 +38,21 @@ func (n *node) upLocal(l link, src, dst, parent string) error {
 			return err
 		}
 		index = uint32(base.Attrs().Index)
+	} else {
+		routes, err := netlink.RouteGet(remote)
+		if err != nil || len(routes) == 0 || routes[0].LinkIndex == 0 {
+			return errors.New("مسیر خروجی IPv4 سرور مقابل مشخص نیست")
+		}
+		index = uint32(routes[0].LinkIndex)
 	}
 	var dev netlink.Link
 	switch l.Kind {
 	case ipip:
-		dev = &netlink.Iptun{LinkAttrs: attrs, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPIP}
+		dev = &netlink.Iptun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPIP}
 	case sit, nestedIP:
 		dev = &netlink.Sittun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPV6}
 	case gre, gre6:
-		dev = &netlink.Gretun{LinkAttrs: attrs, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1}
+		dev = &netlink.Gretun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1}
 	default:
 		return errors.New("unknown IP tunnel")
 	}
