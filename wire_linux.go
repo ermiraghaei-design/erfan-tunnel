@@ -11,7 +11,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-func down(l link) error {
+func down(l storedLink) error {
 	iface, err := netlink.LinkByName(l.dev())
 	if err != nil {
 		var missing netlink.LinkNotFoundError
@@ -20,7 +20,22 @@ func down(l link) error {
 		}
 		return err
 	}
-	if iface.Type() != "wireguard" || iface.Attrs().Alias != "erfan-tunnel:"+l.ID {
+	// Match the key that was persisted for this interface. Some kernels omit
+	// the alias on link creation, so the display label alone is unreliable.
+	key, err := wgtypes.ParseKey(l.PrivateKey)
+	if err != nil || iface.Type() != "wireguard" {
+		return errors.New("refusing to alter an unmanaged interface")
+	}
+	wc, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer wc.Close()
+	d, err := wc.Device(l.dev())
+	if err != nil {
+		return err
+	}
+	if d.PublicKey != key.PublicKey() {
 		return errors.New("refusing to alter an unmanaged interface")
 	}
 	return netlink.LinkDel(iface)
@@ -39,7 +54,7 @@ func up(s storedLink, role string) error {
 	if err != nil {
 		return err
 	}
-	if err = down(s.link); err != nil {
+	if err = down(s); err != nil {
 		return err
 	}
 	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)

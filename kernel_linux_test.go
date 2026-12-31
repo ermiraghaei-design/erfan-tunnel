@@ -40,7 +40,7 @@ func TestKernelPair(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := down(l); err != nil {
+				if err := down(s); err != nil {
 					t.Error(err)
 				}
 			}()

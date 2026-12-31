@@ -97,7 +97,7 @@ func (n *node) activate(s storedLink) error {
 	a, b := s.ips(n.c.Role)
 	p, err := startProbe(a, b)
 	if err != nil {
-		down(s.link)
+		down(s)
 		return err
 	}
 	n.probes[s.ID] = p
@@ -115,7 +115,7 @@ func (n *node) add(s storedLink) error {
 	if err := writeJSON(s.file(), s); err != nil {
 		n.probes[s.ID].close()
 		delete(n.probes, s.ID)
-		down(s.link)
+		down(s)
 		return err
 	}
 	n.links[s.ID] = s
@@ -147,7 +147,7 @@ func (n *node) remove(id string) error {
 	if !ok {
 		return errors.New("تونل پیدا نشد")
 	}
-	if err := down(s.link); err != nil {
+	if err := down(s); err != nil {
 		return err
 	}
 	if p := n.probes[id]; p != nil {
@@ -244,7 +244,7 @@ func serve(c config) error {
 			if p := n.probes[id]; p != nil {
 				p.close()
 			}
-			if err := down(s.link); err != nil {
+			if err := down(s); err != nil {
 				log.Print(err)
 			}
 		}
