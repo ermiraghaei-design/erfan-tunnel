@@ -176,7 +176,7 @@ func newHandler(n *node) http.Handler {
 			respond(w, 200, struct{}{})
 		case "state":
 			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "servers": n.catalog(session), "links": n.snapshot()})
-		case "ports", "fingerprint", "server-save", "server-remove", "tunnels":
+		case "ports", "ssh-forward-enabled", "tls-forward-enabled", "fingerprint", "server-save", "server-remove", "ssh-remember", "ssh-forget", "tunnels":
 			select {
 			case n.pending <- struct{}{}:
 				defer func() { <-n.pending }()
@@ -200,7 +200,63 @@ func newHandler(n *node) http.Handler {
 					return
 				}
 				in := target{Password: body.Password, forwardSpec: forwardSpec{Ports: *body.Ports, Protocol: body.Protocol}}
-				if err := n.editPorts(body.ID, in, session); err != nil {
+				var err error
+				if n.sshForward != nil && body.ID == n.sshForward.id {
+					err = n.sshForward.editPorts(in.forwardSpec, n.c.Port)
+				} else {
+					err = n.editPorts(body.ID, in, session)
+				}
+				if err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, struct{}{})
+			case "ssh-forward-enabled":
+				var body struct {
+					ID      string
+					Enabled *bool
+				}
+				if !decode(w, r, &body) {
+					return
+				}
+				if n.sshForward == nil || body.ID != n.sshForward.id || body.Enabled == nil {
+					fail(w, 400, "شناسه یا وضعیت تونل SSH معتبر نیست.")
+					return
+				}
+				if err := n.sshForward.setEnabled(*body.Enabled, n.c.Port); err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, struct{}{})
+			case "tls-forward-enabled":
+				var body struct {
+					ID      string
+					Enabled *bool
+				}
+				if !decode(w, r, &body) {
+					return
+				}
+				if !validID.MatchString(body.ID) || body.Enabled == nil {
+					fail(w, 400, "شناسه یا وضعیت تونل TLS معتبر نیست.")
+					return
+				}
+				if err := n.setTLSEnabled(body.ID, *body.Enabled); err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, struct{}{})
+			case "ssh-remember", "ssh-forget":
+				var body sshCredentialInput
+				if !decode(w, r, &body) {
+					return
+				}
+				var err error
+				if op == "ssh-remember" {
+					err = n.rememberSSH(body.ID, body.Password)
+				} else {
+					err = n.forgetSSH(body.ID)
+				}
+				if err != nil {
 					mutationError(err)
 					return
 				}
@@ -279,7 +335,18 @@ func newHandler(n *node) http.Handler {
 			n.mu.Lock()
 			s, ok := n.links[body.ID]
 			active := n.probes[body.ID] != nil
+			t := n.tlsLinks[body.ID]
+			tlsEnabled := t != nil && t.config.Enabled && n.c.Role == "iran"
 			n.mu.Unlock()
+			if tlsEnabled {
+				ms, err := t.check(r.Context())
+				if err != nil {
+					fail(w, 400, "پاسخ TLS از سرور مقصد دریافت نشد.")
+					return
+				}
+				respond(w, 200, map[string]float64{"tlsMs": ms})
+				return
+			}
 			if !ok || !active {
 				fail(w, 400, "تونل فعال نیست.")
 				return

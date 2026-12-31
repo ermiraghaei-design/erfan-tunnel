@@ -60,6 +60,10 @@ header button{direction:rtl}
 .serverCard{padding:22px 26px;margin:0 0 14px}
 .serverCard .configure{color:#a7bacf;font-size:13px;padding:8px}
 .serverCard .configure:hover{color:var(--mint)}
+.serverCard .savedSSH{color:var(--mint);margin-top:5px}
+.serverCard .actions{flex-wrap:wrap}
+#credentialHost{display:block;overflow-wrap:anywhere;margin-top:16px}
+#credentialForm .actions{flex-wrap:wrap}
 .serverCard .createFor{color:var(--mint)}
 .serverCard .count{white-space:nowrap}
 .peerLabel{gap:4px;overflow-wrap:anywhere}

@@ -80,14 +80,16 @@ func (spec *forwardSpec) parse(panelPort int) ([]socketKey, error) {
 
 type forwardingPath struct {
 	listen, local, remote, device string
+	dialTCP                       func(context.Context, string) (net.Conn, error)
 }
 type forwarder struct {
-	tcp    *net.TCPListener
-	udp    *net.UDPConn
-	dest   string
-	dialer net.Dialer
-	ctx    context.Context
-	cancel context.CancelFunc
+	tcp     *net.TCPListener
+	udp     *net.UDPConn
+	dest    string
+	dialer  net.Dialer
+	dialTCP func(context.Context, string) (net.Conn, error)
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 type forwards map[socketKey]*forwarder
 
@@ -151,12 +153,22 @@ func (path forwardingPath) bind(key socketKey) (*forwarder, error) {
 		bindDevice(&f.dialer, path.device)
 	}
 	if key.network == "tcp" {
-		ln, err := net.Listen("tcp", addr)
+		network := "tcp"
+		if net.ParseIP(path.listen).To4() != nil {
+			network = "tcp4"
+		}
+		ln, err := net.Listen(network, addr)
 		if err != nil {
 			return nil, err
 		}
 		f.tcp = ln.(*net.TCPListener)
 		f.dialer.LocalAddr = &net.TCPAddr{IP: net.ParseIP(path.local)}
+		f.dialTCP = path.dialTCP
+		if f.dialTCP == nil {
+			f.dialTCP = func(ctx context.Context, dest string) (net.Conn, error) {
+				return f.dialer.DialContext(ctx, "tcp4", dest)
+			}
+		}
 	} else {
 		ln, err := net.ListenPacket("udp", addr)
 		if err != nil {
@@ -193,21 +205,28 @@ func (f *forwarder) serveTCP() {
 }
 func (f *forwarder) relayTCP(client *net.TCPConn) {
 	defer func() { client.Close(); <-tcpSlots }()
-	conn, err := f.dialer.DialContext(f.ctx, "tcp4", f.dest)
+	peer, err := f.dialTCP(f.ctx, f.dest)
 	if err != nil {
 		return
 	}
-	peer := conn.(*net.TCPConn)
 	defer peer.Close()
 	stop := context.AfterFunc(f.ctx, func() { client.Close(); peer.Close() })
 	defer stop()
-	pipe := func(dst, src *net.TCPConn) {
+	relayStream(client, peer)
+}
+
+func relayStream(client, peer net.Conn) {
+	pipe := func(dst, src net.Conn) {
 		if _, err := io.Copy(dst, src); err != nil {
 			dst.Close()
 			src.Close()
 			return
 		}
-		dst.CloseWrite()
+		if half, ok := dst.(interface{ CloseWrite() error }); ok {
+			half.CloseWrite()
+		} else {
+			dst.Close()
+		}
 	}
 	done := make(chan struct{})
 	go func() { pipe(peer, client); close(done) }()

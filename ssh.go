@@ -166,7 +166,7 @@ func deploy(ctx context.Context, conn *ssh.Client, c config, asRoot string) erro
 	}
 	installed, _ := runRemote(conn, asRoot+"sh -c 'if test -x "+binary+"; then "+binary+" version; else echo new; fi'", nil)
 	switch installed {
-	case version:
+	case version, legacyPeer:
 		_, err = runRemote(conn, asRoot+binary+" setup-peer "+role, nil)
 	case "new":
 		program, e := artifact(ctx, c, arch)
@@ -222,6 +222,13 @@ func (n *node) editPorts(id string, in target, session string) error {
 		return err
 	}
 	n.mu.Lock()
+	if t := n.tlsLinks[id]; t != nil && n.c.Role == "iran" {
+		cfg := t.config
+		cfg.forwardSpec = in.forwardSpec
+		err := n.applyTLS(t, cfg, true)
+		n.mu.Unlock()
+		return err
+	}
 	s, ok := n.links[id]
 	n.mu.Unlock()
 	if !ok {

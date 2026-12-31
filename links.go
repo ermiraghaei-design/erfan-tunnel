@@ -40,8 +40,10 @@ type storedLink struct {
 	PrivateKey string
 }
 type request struct {
-	Action string
-	Link   link
+	Action     string
+	Link       link
+	TLS        *tlsLinkConfig      `json:",omitempty"`
+	Credential *sshCredentialInput `json:",omitempty"`
 }
 type response struct {
 	PublicKey string
@@ -57,6 +59,8 @@ type status struct {
 	Sent         int64  `json:"sent"`
 	Issue        string `json:"issue,omitempty"`
 	ForwardIssue string `json:"forwardIssue,omitempty"`
+	Enabled      bool   `json:"enabled,omitempty"`
+	Connected    bool   `json:"connected,omitempty"`
 }
 type node struct {
 	c             config
@@ -71,6 +75,8 @@ type node struct {
 	forwardIssues map[string]string
 	pending       chan struct{}
 	measuring     chan struct{}
+	sshForward    *sshForward
+	tlsLinks      map[string]*tlsForward
 }
 
 func newNode(c config) *node {
@@ -79,6 +85,7 @@ func newNode(c config) *node {
 		servers: make(map[string]serverRecord), logins: make(map[string]*pendingLogin),
 		issues: make(map[string]string), forwards: make(map[string]forwards),
 		forwardIssues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1),
+		tlsLinks: make(map[string]*tlsForward),
 	}
 }
 func (l link) dev() string            { return "et" + l.ID }
@@ -108,6 +115,9 @@ func (l link) valid() bool {
 	return err == nil && k != (wgtypes.Key{}) && validID.MatchString(l.ID) && validIP(l.Host) && len(l.Name) <= 128 && l.Port >= 1024 && l.Port <= 65535 && l.MTU >= 1280 && l.MTU <= 1420 && l.Slot >= 0 && l.Slot < 16384
 }
 func (n *node) conflict(l link) bool {
+	if n.sshForward != nil && l.ID == n.sshForward.id || n.tlsLinks[l.ID] != nil {
+		return true
+	}
 	for _, other := range n.links {
 		sameListener := !l.initiates(n.c.Role) && !other.initiates(n.c.Role)
 		samePeerListener := l.initiates(n.c.Role) && other.initiates(n.c.Role) && serverID(l.Host) == serverID(other.Host)
@@ -217,6 +227,14 @@ func (n *node) restore() error {
 func (n *node) remove(id string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if t := n.tlsLinks[id]; t != nil {
+		if err := os.Remove(n.tlsFile(id)); err != nil {
+			return err
+		}
+		t.stop()
+		delete(n.tlsLinks, id)
+		return nil
+	}
 	s, ok := n.links[id]
 	if !ok {
 		return errors.New("تونل پیدا نشد")
@@ -241,7 +259,7 @@ func (n *node) remove(id string) error {
 func (n *node) snapshot() []status {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	result := make([]status, 0, len(n.links))
+	result := make([]status, 0, len(n.links)+len(n.tlsLinks))
 	for _, s := range n.links {
 		a, b := s.ips(n.c.Role)
 		st := status{link: s.link, ServerID: serverID(s.Host), Local: a, Remote: b, Issue: n.issues[s.ID], ForwardIssue: n.forwardIssues[s.ID]}
@@ -252,6 +270,14 @@ func (n *node) snapshot() []status {
 			stats(&st)
 		}
 		result = append(result, st)
+	}
+	if n.sshForward != nil {
+		result = append(result, n.sshForward.view())
+	}
+	for _, t := range n.tlsLinks {
+		c := t.config
+		result = append(result, status{link: c.link, ServerID: serverID(c.Host), Enabled: c.Enabled,
+			Connected: c.Enabled && t.online.Load(), ForwardIssue: t.issue})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
@@ -282,6 +308,40 @@ func (n *node) accept(req request) response {
 			return response{Error: err.Error()}
 		}
 		return response{PublicKey: priv.PublicKey().String()}
+	case "tls-add":
+		if n.c.Role != "abroad" || req.TLS == nil {
+			return response{Error: "گیرندهٔ TLS باید روی سرور خارج راه‌اندازی شود."}
+		}
+		if err := n.addTLS(*req.TLS); err != nil {
+			return response{Error: err.Error()}
+		}
+		return response{}
+	case "ssh-remember", "ssh-check":
+		if n.c.Port == 0 || req.Credential == nil {
+			return response{Error: "panel required"}
+		}
+		select {
+		case n.pending <- struct{}{}:
+			defer func() { <-n.pending }()
+		default:
+			return response{Error: "panel busy"}
+		}
+		if req.Action == "ssh-remember" {
+			if err := n.rememberSSH(req.Credential.ID, req.Credential.Password); err != nil {
+				return response{Error: err.Error()}
+			}
+			return response{}
+		}
+		s, err := n.server(req.Credential.ID)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		conn, err := n.serverConnection(s, "", "")
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		conn.Close()
+		return response{PublicKey: "SSH login verified"}
 	}
 	return response{Error: "invalid request"}
 }
@@ -323,6 +383,14 @@ func control(payload []byte) (string, error) {
 func (n *node) stopLinks() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.sshForward != nil {
+		n.sshForward.mu.Lock()
+		n.sshForward.stop()
+		n.sshForward.mu.Unlock()
+	}
+	for _, t := range n.tlsLinks {
+		t.stop()
+	}
 	for id := range n.logins {
 		n.dropLogin(id)
 	}
@@ -342,6 +410,14 @@ func serve(c config) error {
 		return err
 	}
 	defer n.stopLinks()
+	if err := n.restoreTLS(); err != nil {
+		return err
+	}
+	sshForward, err := n.loadSSHForward()
+	if err != nil {
+		log.Printf("IPv6 SSH forward: %v", err)
+	}
+	n.sshForward = sshForward
 	var listener net.Listener
 	var server *http.Server
 	if c.Port != 0 {

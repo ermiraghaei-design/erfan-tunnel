@@ -5,7 +5,9 @@ const metrics = new Map();
 let state, pending, selected, running, editing, refreshing = false, epoch = 0;
 const preset = '85,80,8080,2095,8880,2052,8443,443,2086,2087,2053,2020,2082,2054';
 const protocolLabel = code => code==='both' ? 'TCP + UDP' : (code || 'tcp').toUpperCase();
-let tab, serverEdit;
+let tab, serverEdit, credentialServer;
+const credentialForm=$('credentialForm');
+let toggling;
 const serverForm=$('serverForm'), ssh=serverForm.elements;
 const tunnelForm=$('tunnelForm'), fields=tunnelForm.elements;
 const findServer=id=>state.servers.find(s=>s.id===id);
@@ -28,6 +30,7 @@ function showLogin() {
   metrics.clear();
   tab=null;
   $('serverDialog').close();
+  $('credentialDialog').close();
   $('tunnelDialog').close();
   $('serverList').replaceChildren();
   $('removeDialog').close();
@@ -80,7 +83,10 @@ function size(n) {
   while(n>=1024 && i<units.length-1){ n/=1024; i++; }
   return (i===0? n : n.toFixed(1))+' '+units[i];
 }
-const connected = l => !l.issue && l.handshake && Date.now()/1000-l.handshake<180;
+const isSSH = l => l?.kind === 'ssh-ipv6';
+const isTLS = l => l?.kind === 'tls-ipv6';
+const isTCP = l => isSSH(l) || isTLS(l);
+const connected = l => isTCP(l) ? !!l.connected : !l.issue && l.handshake && Date.now()/1000-l.handshake<180;
 function age(ts) {
   if(!ts) return 'هنوز برقرار نشده';
   const s=Math.max(0,Math.floor(Date.now()/1000-ts));
@@ -97,32 +103,46 @@ function renderLink(l) {
     el.querySelector('.test').onclick = () => testLink(l.id);
     el.querySelector('.editPorts').onclick = () => openTunnel(l.serverId,state.links.find(link=>link.id===l.id));
     el.querySelector('.delete').onclick = () => askRemove('remove',l);
+    el.querySelector('.toggleTunnel').onclick = () => toggleTunnel(l.id);
   }
   const find = cls => el.querySelector('.'+cls);
   const put = (cls,text) => { find(cls).textContent=text; };
+  const sshTunnel = isSSH(l);
+  const tlsTunnel = isTLS(l);
+  const tcpTunnel = isTCP(l);
   put('name',l.name);
-  put('endpoint',l.host+'  ·  UDP '+l.port+'  ·  MTU '+l.mtu);
-  put('peerLabel',(l.kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم')+' · '+(findServer(l.serverId)?.name || l.host));
+  put('endpoint',tcpTunnel ? '['+l.host+']:'+l.port : l.host+'  ·  UDP '+l.port+'  ·  MTU '+l.mtu);
+  put('peerLabel',(sshTunnel?'SSH روی IPv6':tlsTunnel?'TLS روی IPv6':l.kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم')+' · '+(findServer(l.serverId)?.name || l.host));
+  visible(find('details'),!tcpTunnel);
+  visible(find('bottom'),!sshTunnel);
+  visible(find('testLimit'),!tlsTunnel);
+  visible(find('toggleTunnel'),tcpTunnel);
+  if(tcpTunnel){
+    put('toggleTunnel',toggling===l.id?'در حال تغییر…':l.enabled?'خاموش کردن':'روشن کردن');
+    find('toggleTunnel').disabled=toggling===l.id;
+  }
   put('local',l.local);
   put('remote',l.remote);
   put('when',age(l.handshake));
   put('traffic',size(l.received)+' / '+size(l.sent));
   const ports=l.ports ? l.ports.split(',') : [];
-  const label=state.role==='iran' ? 'فوروارد از ایران به خارج' : 'آخرین تنظیم فوروارد ایران';
+  const label=tcpTunnel ? 'ورودی TCP روی IPv4 ایران' : state.role==='iran' ? 'فوروارد از ایران به خارج' : 'آخرین تنظیم فوروارد ایران';
   put('portLabel',label+' · '+fa(ports.length)+' پورت');
   put('portList',ports.length ? protocolLabel(l.protocol)+' · '+ports.join(', ') : '');
   put('portIssue',l.forwardIssue ? 'فوروارد فعال نشد. '+l.forwardIssue : '');
   const ok=!!connected(l);
-  put('status',ok?'متصل':l.issue?'خطای رابط':l.handshake?'قطع':'در انتظار اتصال');
+  put('status',ok?'متصل':tcpTunnel?(l.forwardIssue?'خطای فوروارد':l.enabled?'در انتظار اتصال':'خاموش'):
+    l.issue?'خطای رابط':l.handshake?'قطع':'در انتظار اتصال');
   find('status').classList.toggle('online',ok);
-  find('test').disabled=!!running || !!l.issue;
+  find('test').disabled=!!running || !!l.issue || tlsTunnel && !l.enabled;
   find('delete').disabled=!!running;
-  put('test span',running===l.id?'در حال سنجش…':'تست کیفیت');
+  put('test span',running===l.id?'در حال سنجش…':tlsTunnel?'تست اتصال TLS':'تست کیفیت');
   const m=metrics.get(l.id);
   put('issue',l.issue || m?.error || '');
   visible(find('results'),!!m && !m.error);
   if (m && !m.error) {
-    const values=[['تأخیر',m.rtt.toFixed(1)+' ms'],['نوسان تأخیر',m.jitter.toFixed(1)+' ms'],
+    const values=tlsTunnel?[['زمان برقراری اتصال TLS',m.tlsMs.toFixed(1)+' ms']]:
+      [['تأخیر',m.rtt.toFixed(1)+' ms'],['نوسان تأخیر',m.jitter.toFixed(1)+' ms'],
       ['افت بسته',(m.lost*12.5)+'%'],['دانلود',m.mbps?m.mbps.toFixed(1)+' Mbps':'—']];
     find('results').replaceChildren(...values.map(([label,value])=>{
       const item=document.createElement('div'),b=document.createElement('bdi');
@@ -153,6 +173,10 @@ function renderServers() {
     get('status').classList.toggle('online',!!s.fingerprint);
     get('configure').textContent=s.fingerprint?'ویرایش':'تأیید سرور';
     get('configure').onclick=()=>openServer(s);
+    visible(get('credentials'),!!s.fingerprint);
+    get('credentials').onclick=()=>openCredentials(s);
+    get('savedSSH').textContent=s.saved?'رمز SSH ذخیره شده است':'';
+    visible(get('savedSSH'),s.saved);
     visible(get('createFor'),!!s.fingerprint);
     get('createFor').onclick=()=>{switchTab('tunnels');openTunnel(s.id);};
     visible(get('delete'),!s.count);
@@ -230,6 +254,18 @@ async function testLink(id) {
   catch(err){ metrics.set(id,{error:err.message}); }
   finally { running=null; render(); await refresh(); }
 }
+async function toggleTunnel(id) {
+  const l=state.links.find(link=>link.id===id);
+  if(!isTCP(l) || toggling) return;
+  toggling=id;
+  setError('notice');
+  render();
+  try {
+    await api(isTLS(l)?'tls-forward-enabled':'ssh-forward-enabled',{id,enabled:!l.enabled});
+    await refresh();
+  } catch(err) { if(state)setError('notice',err.message); }
+  finally { toggling=null; render(); }
+}
 
 function portValues() {
   const raw=fields.ports.value.trim().replace(/[۰-۹٠-٩]/g,digit=>String(digit.charCodeAt(0)&15));
@@ -266,6 +302,7 @@ function serverStep(verify) {
 function openServer(server=null) {
   serverEdit=server;
   serverForm.reset();
+  ssh.remember.checked=!!server?.saved;
   $('addTitle').textContent=server?(server.fingerprint?'ویرایش سرور':'تأیید سرور'):'افزودن سرور '+(state.role==='iran'?'خارج':'ایران');
   ssh.host.readOnly=!!server;
   if(server){
@@ -296,7 +333,7 @@ serverForm.onsubmit=async e=>{
       $('remoteHost').textContent=pending.user+' @ '+displayIP(pending.host);
       serverStep(true);
     }else{
-      const task=api('server-save',{...pending,password:ssh.secret.value});
+      const task=api('server-save',{...pending,password:ssh.secret.value,remember:ssh.remember.checked});
       ssh.secret.value='';
       await task;
       $('serverDialog').close();
@@ -308,6 +345,35 @@ serverForm.onsubmit=async e=>{
   }finally{btn.disabled=close.disabled=$('back').disabled=false;}
 };
 
+function openCredentials(server){
+  credentialServer=server;
+  credentialForm.reset();
+  setError('credentialError');
+  $('credentialHost').textContent=server.user+'@'+displayIP(server.host)+' · '+server.sshPort;
+  visible($('forgetSSH'),server.saved);
+  $('credentialDialog').showModal();
+  credentialForm.elements.secret.focus();
+}
+$('credentialDialog').onclose=()=>{credentialForm.reset();credentialServer=null;};
+$('credentialDialog').oncancel=e=>{if(credentialForm.querySelector('.primary').disabled)e.preventDefault();};
+async function changeCredential(forget){
+  const buttons=credentialForm.querySelectorAll('button');
+  buttons.forEach(b=>b.disabled=true);
+  setError('credentialError');
+  const body={id:credentialServer.id};
+  if(!forget)body.password=credentialForm.elements.secret.value;
+  credentialForm.elements.secret.value='';
+  try{
+    await api(forget?'ssh-forget':'ssh-remember',body);
+    $('credentialDialog').close();
+    await refresh();
+  }catch(err){
+    setError('credentialError',err.message);
+  }finally{buttons.forEach(b=>b.disabled=false);}
+}
+credentialForm.onsubmit=e=>{e.preventDefault();changeCredential(false);};
+$('forgetSSH').onclick=()=>changeCredential(true);
+
 function passwordBox(show){
   visible($('loginNeeded'),show);
   fields.password.value='';
@@ -316,16 +382,30 @@ function passwordBox(show){
 }
 function destinationChanged() {
   const s=findServer(fields.serverId.value);
+  const tlsOption=fields.kind.querySelector('[value="tls-ipv6"]');
+  tlsOption.disabled=state.role!=='iran' || !s?.host.includes(':');
+  if(tlsOption.disabled && fields.kind.value==='tls-ipv6')fields.kind.value='wireguard';
   const localEdit=editing && state.role==='iran';
   passwordBox(!localEdit && s && !s.ready);
   setError('tunnelError');
   suggestPort();
 }
 function suggestPort(){
+  const tls=fields.kind.value==='tls-ipv6';
   const reverse=fields.kind.value==='wireguard-reverse';
   const receiver=reverse?'iran':'abroad';
-  $('wireHint').textContent='پورت UDP تونل را روی سرور '+(reverse?'ایران':'خارج')+' برای IP طرف مقابل باز کنید.';
-  let port=51820;
+  $('wireHint').textContent=tls?'پورت TCP تونل باید روی IPv6 سرور خارج از ایران در دسترس باشد.':
+    'پورت UDP تونل را روی سرور '+(reverse?'ایران':'خارج')+' برای IP طرف مقابل باز کنید.';
+  $('tunnelPortLabel').textContent=tls?'پورت TCP تونل':'پورت UDP تونل';
+  visible($('mtuLabel'),!tls);
+  fields.mtu.disabled=tls;
+  const tcp=tls || isTCP(editing);
+  fields.protocol.disabled=tcp;
+  if(tcp)fields.protocol.value='tcp';
+  $('forwardHint').textContent=tcp ?
+    'هر پورت TCP روی IPv4 ایران، از راه IPv6 به همان پورت روی سرور خارج وصل می‌شود. می‌توانید پورت‌ها را با ویرگول جدا کنید.' :
+    'هر پورت روی همهٔ آدرس‌های ایران به همان پورت در IP داخلی خارج وصل می‌شود. برای غیرفعال کردن فوروارد، فهرست را خالی بگذارید.';
+  let port=tls?25183:51820;
   const used=state.links.filter(l=>l.kind===fields.kind.value &&
     (receiver===state.role || l.serverId===fields.serverId.value));
   while(used.some(l=>l.port===port) && port<65535)port++;

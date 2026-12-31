@@ -88,10 +88,24 @@
    <code id="fingerprint" dir="ltr"></code>
    <label class="agree"><input type="checkbox" required name="confirm">این اثر انگشت را تأیید می‌کنم.</label>
    <label>رمز SSH<input type="password" dir="ltr" required name="secret" autocomplete="off"></label>
-   <small>رمز ذخیره نمی‌شود. تا ۵ دقیقه می‌توانید یک بار از همین اتصال برای ساخت تونل استفاده کنید.</small>
+   <label class="agree"><input type="checkbox" name="remember">ذخیرهٔ رمز SSH در پنل</label>
+   <small>با فعال کردن این گزینه، پنل رمز را رمزگذاری می‌کند و برای اتصال‌های بعدی به همین سرور استفاده می‌کند.</small>
   </fieldset>
   <p class="error" role="alert" id="addError"></p>
   <div class="actions"><button class="primary" id="next">بررسی هویت سرور</button><button type="button" class="secondary" id="back" hidden>بازگشت</button></div>
+ </form>
+</dialog>
+<dialog id="credentialDialog">
+ <form id="credentialForm">
+  <div class="bar"><h2>رمز SSH سرور</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <bdi id="credentialHost" dir="ltr"></bdi>
+  <label>رمز SSH<input type="password" dir="ltr" name="secret" required maxlength="1024" autocomplete="off"></label>
+  <small>پنل پیش از ذخیره، رمز و اثر انگشت SSH همین سرور را بررسی می‌کند.</small>
+  <p class="error" id="credentialError" role="alert"></p>
+  <div class="actions">
+   <button class="primary" type="submit">ذخیرهٔ رمز</button>
+   <button type="button" class="danger" id="forgetSSH">حذف رمز ذخیره‌شده</button>
+  </div>
  </form>
 </dialog>
 <dialog id="tunnelDialog">
@@ -104,10 +118,11 @@
    <label>نوع تونل<select name="kind" id="kind" required>
     <option value="wireguard">WireGuard مستقیم · شروع از ایران</option>
     <option value="wireguard-reverse">WireGuard معکوس · شروع از خارج</option>
+    <option value="tls-ipv6">TLS روی IPv6</option>
    </select></label>
    <div class="two">
-    <label>پورت UDP تونل<input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
-    <label>اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
+    <label><span id="tunnelPortLabel">پورت UDP تونل</span><input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
+    <label id="mtuLabel">اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
    </div>
    <small id="wireHint"></small>
   </fieldset>
@@ -119,7 +134,7 @@
       <option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option>
      </select>
     </div>
-    <small>هر پورت روی همهٔ آدرس‌های ایران به همان پورت در IP داخلی خارج وصل می‌شود. برای غیرفعال کردن فوروارد، فهرست را خالی بگذارید.</small>
+    <small id="forwardHint"></small>
    </div>
   <label id="loginNeeded" hidden>رمز SSH سرور انتخابی<input name="password" type="password" autocomplete="off" dir="ltr" disabled></label>
   <p class="error" id="tunnelError" role="alert"></p>
@@ -138,13 +153,14 @@
  <article class="card serverCard">
   <div class="bar">
    <div class="identity"><div class="badge"><svg><use href="#server"/></svg></div>
-    <div><h2 class="name"></h2><bdi class="endpoint"></bdi></div></div>
+    <div><h2 class="name"></h2><bdi class="endpoint"></bdi><small class="savedSSH"></small></div></div>
    <span class="status"></span>
   </div>
   <div class="bar bottom">
    <div class="actions">
     <button class="secondary createFor">ساخت تونل</button>
     <button class="configure"></button>
+    <button class="configure credentials">رمز SSH</button>
    </div>
    <div class="actions"><small class="count"></small>
     <button class="icon delete" aria-label="حذف سرور" title="حذف سرور"><svg><use href="#trash"/></svg></button>
@@ -165,11 +181,14 @@
    <div class="results" hidden></div>
    <div class="bar forwardRow">
     <div><small class="portLabel"></small><bdi class="portList"></bdi></div>
-    <button class="secondary editPorts">فوروارد پورت‌ها</button>
+    <div class="actions">
+     <button class="secondary toggleTunnel" type="button" hidden></button>
+     <button class="secondary editPorts">فوروارد پورت‌ها</button>
+    </div>
    </div>
    <p class="error portIssue"></p>
    <p class="error issue"></p>
-   <div class="bar bottom"><div class="actions"><button class="secondary test"><svg><use href="#activity"/></svg><span>تست کیفیت</span></button><small>حداکثر ۸ مگابایت</small></div>
+   <div class="bar bottom"><div class="actions"><button class="secondary test"><svg><use href="#activity"/></svg><span>تست کیفیت</span></button><small class="testLimit">حداکثر ۸ مگابایت</small></div>
    <button class="icon delete" aria-label="حذف تونل" title="حذف تونل"><svg><use href="#trash"/></svg></button></div>
  </article>
 </template>

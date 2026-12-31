@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// The persistent registry never contains a password, SSH session, or tunnel settings.
+// Only storedServer serializes the encrypted SSH credential.
 type serverRecord struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -24,10 +24,12 @@ type serverRecord struct {
 	SSHPort     int    `json:"sshPort"`
 	User        string `json:"user"`
 	Fingerprint string `json:"fingerprint"`
+	secret      []byte
 }
 type serverView struct {
 	serverRecord
 	Ready bool `json:"ready"`
+	Saved bool `json:"saved"`
 	Count int  `json:"count"`
 }
 type serverInput struct {
@@ -38,6 +40,7 @@ type serverInput struct {
 	User        string `json:"user"`
 	Fingerprint string `json:"fingerprint"`
 	Password    string `json:"password"`
+	Remember    bool   `json:"remember"`
 }
 type tunnelInput struct {
 	ServerID string `json:"serverId"`
@@ -80,10 +83,12 @@ func (n *node) loadServers() error {
 		return err
 	}
 	for _, path := range paths {
-		var item serverRecord
-		if err := readJSON(path, &item); err != nil {
+		var disk storedServer
+		if err := readJSON(path, &disk); err != nil {
 			return err
 		}
+		item := disk.serverRecord
+		item.secret = disk.Secret
 		if item.ID != serverID(item.Host) || path != n.serverFile(item.ID) || !validIP(item.Host) || !userPattern.MatchString(item.User) || item.SSHPort < 1 || item.SSHPort > 65535 {
 			return errors.New("invalid server record: " + filepath.Base(path))
 		}
@@ -100,16 +105,26 @@ func (n *node) catalog(session string) []serverView {
 	rows := map[string]serverView{}
 	for id, s := range n.servers {
 		cached := n.logins[id]
-		rows[id] = serverView{serverRecord: s, Ready: cached != nil && cached.session == session && time.Now().Before(cached.until)}
+		saved := len(s.secret) != 0
+		rows[id] = serverView{serverRecord: s, Saved: saved, Ready: saved || cached != nil && cached.session == session && time.Now().Before(cached.until)}
 	}
-	for _, s := range n.links {
-		id := serverID(s.Host)
+	countLink := func(host string) {
+		id := serverID(host)
 		row, ok := rows[id]
 		if !ok {
-			row.serverRecord = serverRecord{ID: id, Name: canonicalHost(s.Host), Host: canonicalHost(s.Host), User: "root", SSHPort: 22}
+			row.serverRecord = serverRecord{ID: id, Name: canonicalHost(host), Host: canonicalHost(host), User: "root", SSHPort: 22}
 		}
 		row.Count++
 		rows[id] = row
+	}
+	for _, s := range n.links {
+		countLink(s.Host)
+	}
+	if n.sshForward != nil {
+		countLink(n.sshForward.view().Host)
+	}
+	for _, t := range n.tlsLinks {
+		countLink(t.config.Host)
 	}
 	out := make([]serverView, 0, len(rows))
 	for _, r := range rows {
@@ -129,6 +144,14 @@ func (n *node) removeServer(id string) error {
 	defer n.mu.Unlock()
 	if _, ok := n.servers[id]; !ok {
 		return errors.New("سرور ثبت‌شده پیدا نشد.")
+	}
+	if n.sshForward != nil && n.sshForward.view().ServerID == id {
+		return errors.New("این سرور مقصد تونل SSH پنل است.")
+	}
+	for _, t := range n.tlsLinks {
+		if serverID(t.config.Host) == id {
+			return errors.New("ابتدا تونل‌های وابسته به این سرور را حذف کنید.")
+		}
 	}
 	for _, s := range n.links {
 		if serverID(s.Host) == id {
@@ -173,7 +196,7 @@ func (n *node) logout(session string) {
 func (n *node) saveServer(s serverRecord, session string, conn *ssh.Client) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if err := writeJSON(n.serverFile(s.ID), s); err != nil {
+	if err := writeJSON(n.serverFile(s.ID), storedServer{serverRecord: s, Secret: s.secret}); err != nil {
 		return err
 	}
 	n.servers[s.ID] = s
@@ -214,6 +237,13 @@ func (n *node) register(ctx context.Context, in serverInput, session string) (st
 		conn.Close()
 		return "", err
 	}
+	if in.Remember {
+		item.secret, err = n.encryptPassword(item, in.Password)
+		if err != nil {
+			conn.Close()
+			return "", err
+		}
+	}
 	if err = n.saveServer(item, session, conn); err != nil {
 		conn.Close()
 		return "", err
@@ -241,7 +271,7 @@ var needLogin = errors.New("برای ادامه رمز SSH سرور انتخاب
 func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.Client, error) {
 	n.mu.Lock()
 	pending := n.logins[s.ID]
-	if pending != nil && pending.session == session && time.Now().Before(pending.until) {
+	if password == "" && pending != nil && pending.session == session && time.Now().Before(pending.until) {
 		delete(n.logins, s.ID)
 		pending.timer.Stop()
 	} else {
@@ -252,8 +282,13 @@ func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.
 	if pending != nil {
 		conn = pending.client
 	} else {
-		if password == "" {
-			return nil, needLogin
+		automatic := password == ""
+		if automatic {
+			var err error
+			password, err = n.savedPassword(s)
+			if err != nil {
+				return nil, err
+			}
 		}
 		in := s.target(password)
 		if err := in.validate(n.c, true); err != nil {
@@ -262,11 +297,14 @@ func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.
 		var err error
 		conn, _, err = connect(in, false)
 		if err != nil {
+			if automatic {
+				return nil, needLogin
+			}
 			return nil, err
 		}
 	}
 	current, err := runRemote(conn, s.prefix()+binary+" version", nil)
-	if err != nil || current != version {
+	if err != nil || current != version && current != legacyPeer {
 		conn.Close()
 		if pending != nil && err != nil {
 			return nil, needLogin
@@ -281,11 +319,16 @@ func (n *node) createTunnel(req tunnelInput, session string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if (req.Kind != directWG && req.Kind != reverseWG) || req.Port < 1024 || req.Port > 65535 || req.MTU < 1280 || req.MTU > 1420 || len(req.Name) > 128 {
+	isTLS := req.Kind == tlsIPv6
+	if (req.Kind != directWG && req.Kind != reverseWG && !isTLS) || req.Port < 1024 || req.Port > 65535 ||
+		(!isTLS && (req.MTU < 1280 || req.MTU > 1420)) || len(req.Name) > 128 {
 		return "", errors.New("نوع تونل، نام، پورت UDP یا MTU معتبر نیست.")
 	}
 	if _, err := req.parse(n.c.Port); err != nil {
 		return "", err
+	}
+	if isTLS {
+		return n.provisionTLS(s, req, session)
 	}
 	if req.Kind == reverseWG && req.Protocol != "tcp" && req.Ports != "" {
 		for _, p := range strings.Split(req.Ports, ",") {
