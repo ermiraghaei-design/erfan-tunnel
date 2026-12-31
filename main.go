@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/term"
@@ -197,8 +198,8 @@ func (c *config) setPassword() (string, error) {
 			generated = token(18)
 			p = []byte(generated)
 		} else {
-			if len(bytes.TrimSpace(p)) < 12 || len(p) > 256 {
-				fmt.Println("Use 12 to 256 bytes.")
+			if !utf8.Valid(p) || utf8.RuneCount(bytes.TrimSpace(p)) < 12 || len(p) > 256 {
+				fmt.Println("Use at least 12 characters and at most 256 bytes.")
 				continue
 			}
 			fmt.Print("Confirm password: ")

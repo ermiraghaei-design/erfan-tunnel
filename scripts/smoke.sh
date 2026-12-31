@@ -3,6 +3,7 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && ! -e /etc/erfan-tunnel && ! -e /usr/local/bin/erfan-tunnel ]] || exit 1
 go test -c -o dist/check .
+sudo python3 scripts/panel_smoke.py
 sudo ./dist/erfan-tunnel-linux-amd64 setup-peer abroad
 sudo ip netns add et-test
 sudo ip link add et-host type veth peer name et-peer netns et-test

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Erfan Tunnel | مدیریت تونل‌ها</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1M7 16.5h1"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M10 12h11m-5-5 5 5-5 5"/></symbol>
+  <symbol id="activity" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="login-icon" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m4 0-1 14H6L5 6m5 4v6m4-6v6"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<section id="login" hidden>
+  <svg id="waves" viewBox="0 0 1440 620" preserveAspectRatio="none" aria-hidden="true"></svg>
+  <form class="card signin" id="auth">
+    <div class="brand" dir="ltr"><img src="/mark.svg" alt="">Erfan Tunnel</div>
+    <h1>ورود به پنل</h1>
+    <p>با مشخصات تعیین‌شده هنگام نصب وارد شوید.</p>
+    <label>نام کاربری<input dir="ltr" name="user" autocomplete="username" value="admin" required maxlength="32"></label>
+    <label for="password">رمز عبور</label>
+    <div class="password"><input dir="ltr" id="password" type="password" autocomplete="current-password" required>
+    <button class="icon" type="button" id="reveal" aria-label="نمایش رمز عبور"><svg><use href="#eye"/></svg></button></div>
+    <p class="error" role="alert" id="authError"></p>
+    <button class="primary wide">ورود به پنل <svg><use href="#login-icon"/></svg></button>
+    <small><svg><use href="#lock"/></svg>ارتباط رمزگذاری‌شده با سرور</small>
+  </form>
+</section>
+<div id="dash" hidden>
+ <header><div class="wrap bar">
+    <div class="brand" dir="ltr"><img src="/mark.svg" alt="">Erfan Tunnel</div>
+    <button class="secondary" id="logout"><svg><use href="#exit"/></svg>خروج</button>
+ </div></header>
+ <main class="wrap">
+    <div class="bar title"><div><h1>مدیریت تونل‌ها</h1>
+      <p class="host"><svg><use href="#server"/></svg><span id="role"></span><bdi id="ip"></bdi></p>
+    </div><button id="open" class="primary"><svg><use href="#plus"/></svg>افزودن سرور</button></div>
+    <div class="overview card">
+      <div><span>تونل متصل</span><strong id="active"></strong></div>
+      <div><span>کل دریافت</span><strong id="rx" dir="ltr"></strong></div>
+      <div><span>کل ارسال</span><strong id="tx" dir="ltr"></strong></div>
+    </div>
+    <p class="error" id="notice" role="alert"></p>
+    <div class="bar listhead"><h2>سرورهای متصل به پنل</h2><small id="sync"></small></div>
+    <div class="card empty" id="empty">
+      <div class="illustration" aria-hidden="true"><div><svg><use href="#server"/></svg></div><i></i><img src="/mark.svg" alt=""><i></i><div><svg><use href="#server"/></svg></div></div>
+      <h2>هنوز تونلی نساخته‌اید</h2>
+      <p id="emptyText"></p>
+    </div>
+    <section id="links"></section>
+    <footer><span dir="ltr" id="version"></span><span>آمار ترافیک از آخرین راه‌اندازی هر تونل</span></footer>
+ </main>
+</div>
+<dialog id="addDialog">
+ <form id="add">
+  <div class="bar"><h2 id="addTitle"></h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <fieldset id="address">
+   <p>برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.</p>
+   <label>نام سرور <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً فرانکفورت"></label>
+   <label>آدرس عمومی IPv4 یا IPv6<input name="host" dir="ltr" placeholder="203.0.113.10" required autocomplete="off"></label>
+   <div class="two">
+    <label>نام کاربری SSH<input name="user" dir="ltr" required value="root" autocomplete="off"></label>
+    <label>پورت SSH<input name="sshPort" dir="ltr" type="number" value="22" min="1" max="65535" required></label>
+   </div>
+   <div class="two">
+    <label>پورت UDP تونل<input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
+    <label>اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
+   </div>
+   <small>پورت UDP را روی سرور خارج برای IP ایران باز کنید.</small>
+  </fieldset>
+  <fieldset id="verify" disabled hidden>
+   <p>اثر انگشت SSH را با خروجی دستور زیر در کنسول سرور مقابل مقایسه کنید.</p>
+   <code dir="ltr">for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done</code>
+   <bdi id="remoteHost"></bdi>
+   <code id="fingerprint" dir="ltr"></code>
+   <label class="agree"><input type="checkbox" required name="confirm">این اثر انگشت را تأیید می‌کنم.</label>
+   <label>رمز SSH<input type="password" dir="ltr" required name="secret" autocomplete="off"></label>
+   <small>رمز فقط برای همین نصب استفاده می‌شود.</small>
+  </fieldset>
+  <p class="error" role="alert" id="addError"></p>
+  <div class="actions"><button class="primary" id="next">بررسی هویت سرور</button><button type="button" class="secondary" id="back" hidden>بازگشت</button></div>
+ </form>
+</dialog>
+<dialog id="removeDialog">
+ <form id="remove">
+  <div class="bar"><h2>حذف تونل از این سرور</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <p>ارتباط تونل قطع خواهد شد. برای حذف تنظیمات سمت مقابل، این دستور را روی همان سرور اجرا کنید.</p>
+  <code dir="ltr" id="removeCommand"></code>
+  <div class="actions"><button class="danger">حذف از این سرور</button><button class="secondary close" type="button">انصراف</button></div>
+ </form>
+</dialog>
+<template id="row">
+ <article class="card tunnel">
+   <div class="bar"><div class="identity"><div class="badge"><svg><use href="#server"/></svg></div>
+    <div><h2 class="name"></h2><bdi class="endpoint"></bdi></div></div><span class="status"></span></div>
+   <div class="details">
+    <div>IP داخلی این سرور<bdi class="local"></bdi></div>
+    <div>IP داخلی مقصد<bdi class="remote"></bdi></div>
+    <div>آخرین دست‌دهی<b class="when"></b></div>
+    <div>دریافت و ارسال<bdi class="traffic"></bdi></div>
+   </div>
+   <div class="results" hidden></div>
+   <p class="error issue"></p>
+   <div class="bar bottom"><div class="actions"><button class="secondary test"><svg><use href="#activity"/></svg><span>تست کیفیت</span></button><small>حداکثر ۸ مگابایت</small></div>
+   <button class="icon delete" aria-label="حذف تونل" title="حذف تونل"><svg><use href="#trash"/></svg></button></div>
+ </article>
+</template>
+</body></html>
