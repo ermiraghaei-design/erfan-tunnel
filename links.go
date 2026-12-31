@@ -26,6 +26,7 @@ var validID = regexp.MustCompile("^[0-9a-f]{12}$")
 
 type link struct {
 	forwardSpec
+	Kind    string `json:"kind,omitempty"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Host    string `json:"host"`
@@ -48,6 +49,7 @@ type response struct {
 }
 type status struct {
 	link
+	ServerID     string `json:"serverId"`
 	Local        string `json:"local"`
 	Remote       string `json:"remote"`
 	Handshake    int64  `json:"handshake"`
@@ -61,6 +63,8 @@ type node struct {
 	dir           string
 	mu            sync.Mutex
 	links         map[string]storedLink
+	servers       map[string]serverRecord
+	logins        map[string]*pendingLogin
 	probes        map[string]*probe
 	issues        map[string]string
 	forwards      map[string]forwards
@@ -72,6 +76,7 @@ type node struct {
 func newNode(c config) *node {
 	return &node{
 		c: c, dir: state, links: make(map[string]storedLink), probes: make(map[string]*probe),
+		servers: make(map[string]serverRecord), logins: make(map[string]*pendingLogin),
 		issues: make(map[string]string), forwards: make(map[string]forwards),
 		forwardIssues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1),
 	}
@@ -87,13 +92,26 @@ func (l link) ips(role string) (string, string) {
 	}
 	return b, a
 }
+
+const directWG = "wireguard"
+const reverseWG = "wireguard-reverse"
+
+func (l link) initiates(role string) bool {
+	return (role == "iran") != (l.Kind == reverseWG)
+}
+
 func (l link) valid() bool {
+	if l.Kind != "" && l.Kind != directWG && l.Kind != reverseWG {
+		return false
+	}
 	k, err := wgtypes.ParseKey(l.PeerKey)
 	return err == nil && k != (wgtypes.Key{}) && validID.MatchString(l.ID) && validIP(l.Host) && len(l.Name) <= 128 && l.Port >= 1024 && l.Port <= 65535 && l.MTU >= 1280 && l.MTU <= 1420 && l.Slot >= 0 && l.Slot < 16384
 }
 func (n *node) conflict(l link) bool {
 	for _, other := range n.links {
-		if l.ID == other.ID || l.Slot == other.Slot || (n.c.Role == "abroad" && other.Port == l.Port) {
+		sameListener := !l.initiates(n.c.Role) && !other.initiates(n.c.Role)
+		samePeerListener := l.initiates(n.c.Role) && other.initiates(n.c.Role) && serverID(l.Host) == serverID(other.Host)
+		if l.ID == other.ID || l.Slot == other.Slot || ((sameListener || samePeerListener) && other.Port == l.Port) {
 			return true
 		}
 	}
@@ -172,6 +190,9 @@ func (n *node) add(s storedLink) error {
 	return nil
 }
 func (n *node) restore() error {
+	if err := n.loadServers(); err != nil {
+		return err
+	}
 	paths, err := filepath.Glob(filepath.Join(n.dir, "*.link"))
 	if err != nil {
 		return err
@@ -223,7 +244,10 @@ func (n *node) snapshot() []status {
 	result := make([]status, 0, len(n.links))
 	for _, s := range n.links {
 		a, b := s.ips(n.c.Role)
-		st := status{link: s.link, Local: a, Remote: b, Issue: n.issues[s.ID], ForwardIssue: n.forwardIssues[s.ID]}
+		st := status{link: s.link, ServerID: serverID(s.Host), Local: a, Remote: b, Issue: n.issues[s.ID], ForwardIssue: n.forwardIssues[s.ID]}
+		if st.Kind == "" {
+			st.Kind = directWG
+		}
 		if st.Issue == "" {
 			stats(&st)
 		}
@@ -299,6 +323,9 @@ func control(payload []byte) (string, error) {
 func (n *node) stopLinks() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	for id := range n.logins {
+		n.dropLogin(id)
+	}
 	for id, s := range n.links {
 		n.forwards[id].close()
 		if p := n.probes[id]; p != nil {
@@ -366,7 +393,7 @@ func (n *node) plan(in target) (link, error) {
 	if name == "" {
 		name = in.Host
 	}
-	l := link{ID: hex.EncodeToString(random(6)), Name: name, Host: in.Host, Port: in.Port, MTU: in.MTU, forwardSpec: in.forwardSpec}
+	l := link{ID: hex.EncodeToString(random(6)), Name: name, Host: in.Host, Port: in.Port, MTU: in.MTU, Kind: in.Kind, forwardSpec: in.forwardSpec}
 	for range 64 {
 		seed := random(2)
 		l.Slot = (int(seed[0])*256 + int(seed[1])) % 16384

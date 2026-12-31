@@ -49,7 +49,24 @@ header{border-bottom:1px solid var(--line);background:#0b121ddd}
 .bar{justify-content:space-between}
 header .bar{height:82px;direction:ltr}
 header button{direction:rtl}
-.title{margin:46px 0 26px}
+.tabs{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);margin-top:16px}
+.tabs button{border-radius:0;color:var(--gray);padding:14px 18px;border-bottom:2px solid transparent}
+.tabs button[aria-pressed=true]{color:var(--mint);border-bottom-color:currentColor}
+.tabs button:hover{background:#ffffff05}
+.tabs span{background:#1b2b3d;min-width:24px;padding:0 6px;border-radius:8px;font-size:13px}
+.tabs button[aria-pressed=true] span{background:#143932}
+.title{margin:28px 0 24px}
+#goServers{margin:20px auto 0}
+.serverCard{padding:22px 26px;margin:0 0 14px}
+.serverCard .configure{color:#a7bacf;font-size:13px;padding:8px}
+.serverCard .configure:hover{color:var(--mint)}
+.serverCard .createFor{color:var(--mint)}
+.serverCard .count{white-space:nowrap}
+.peerLabel{gap:4px;overflow-wrap:anywhere}
+#tunnelSetup select{display:block;width:100%;margin-top:6px;padding:12px;background:#0a1320;border:1px solid #304055;color:var(--ink);border-radius:10px;font:inherit}
+#tunnelSetup select:focus{outline:2px solid var(--mint)}
+#tunnelSetup label{margin-top:12px}
+#open:disabled{cursor:default}
 .host{font-size:14px;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
 .host bdi{direction:ltr;font-size:13px;border-right:1px solid #344556;padding-right:10px}
 .host svg{width:17px}
@@ -107,10 +124,15 @@ code{display:block;background:var(--bg);border:1px solid var(--line);padding:12p
 .forwardRow>div{min-width:0}
 .portList{direction:ltr;text-align:right;display:block;font-size:14px;color:var(--mint);overflow-wrap:anywhere}
 .editPorts{flex-shrink:0;font-size:13px}
-#add .actions{position:sticky;bottom:-26px;background:var(--card);padding:12px 0 18px;margin:6px 0 -18px}
+#tunnelForm .actions{position:sticky;bottom:-26px;background:var(--card);padding:12px 0 18px;margin:6px 0 -18px}
 @media(max-width:540px){
  .forwardForm textarea{min-height:106px}
- #add .actions{bottom:-24px}
+ #tunnelForm .actions{bottom:-24px}
+ .tabs button{flex:1;padding:12px 2px}
+ .serverCard{padding:16px}
+ .serverCard .bottom,.serverCard .actions{gap:4px}
+ .serverCard .bottom small{display:block}
+ .serverCard .createFor{font-size:13px;padding:7px 10px}
 }
 @media(max-width:650px){
  .wrap{width:92%}header .bar{height:68px}.brand{font-size:18px;gap:8px}.brand img{width:30px}

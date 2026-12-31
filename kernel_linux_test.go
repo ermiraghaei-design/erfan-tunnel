@@ -101,74 +101,92 @@ func TestKernelPair(t *testing.T) {
 	if os.Getenv("ERFAN_NETNS_TEST") != "yes" {
 		t.Skip("requires scripts/smoke.sh")
 	}
-	for _, outer := range []string{"192.0.2.1", "2001:db8::1"} {
-		t.Run(outer, func(t *testing.T) {
-			priv, err := wgtypes.GeneratePrivateKey()
-			if err != nil {
-				t.Fatal(err)
-			}
-			l := link{ID: "000000000123", Host: "192.0.2.2", Port: 51820, Slot: 42, MTU: 1380, PeerKey: priv.PublicKey().String()}
-			data, _ := json.Marshal(request{Action: "add", Link: l})
-			key, err := control(data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				b, _ := json.Marshal(request{Action: "remove", Link: link{ID: l.ID}})
-				if _, err := control(b); err != nil {
-					t.Error(err)
+	for _, kind := range []string{directWG, reverseWG} {
+		for _, outer := range []string{"192.0.2.1", "2001:db8::1"} {
+			t.Run(kind+"/"+outer, func(t *testing.T) {
+				priv, err := wgtypes.GeneratePrivateKey()
+				if err != nil {
+					t.Fatal(err)
 				}
-			}()
-			l.Host = outer
-			l.PeerKey = key
-			s := storedLink{l, priv.String()}
-			dir := t.TempDir()
-			iran := newNode(config{Role: "iran", Port: 14563})
-			iran.dir = dir
-			if err = iran.add(s); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { iran.stopLinks() }()
-			saveBatchFromPanel(t, iran, l.ID, examplePorts)
-			check := func() {
-				t.Helper()
-				m, e := measure(l.ips("iran"))
-				if e != nil || m.Mbps <= 0 || m.Lost > 1 {
-					t.Fatal(m, e)
+				l := link{ID: "000000000123", Kind: kind, Host: "192.0.2.2", Port: 51820, Slot: 42, MTU: 1380, PeerKey: priv.PublicKey().String()}
+				if strings.Contains(outer, ":") {
+					l.Host = "2001:db8::2"
 				}
-				st := status{link: l}
-				stats(&st)
-				if st.Handshake == 0 || st.Received == 0 || st.Sent == 0 {
-					t.Fatal(st)
+				data, _ := json.Marshal(request{Action: "add", Link: l})
+				key, err := control(data)
+				if err != nil {
+					t.Fatal(err)
 				}
-				t.Log("WireGuard handshake, UDP echo and TCP transfer passed")
-				checkBatchOverWireGuard(t)
-			}
-			check()
-			if err := exec.Command("systemctl", "restart", unit).Run(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = control([]byte("{}")); err != nil {
-				t.Fatal(err)
-			}
-			iran.stopLinks()
-			iran = newNode(config{Role: "iran", Port: 14563})
-			iran.dir = dir
-			if err := iran.restore(); err != nil {
-				t.Fatal(err)
-			}
-			if len(iran.forwards[l.ID]) != 28 {
-				t.Fatalf("did not restore all ports: %v", iran.forwardIssues)
-			}
-			time.Sleep(300 * time.Millisecond)
-			check()
-			saveBatchFromPanel(t, iran, l.ID, "")
-			if len(iran.forwards[l.ID]) != 0 {
-				t.Fatal("forwarding still enabled")
-			}
-			if err := iran.remove(l.ID); err != nil {
-				t.Fatal(err)
-			}
-		})
+				defer func() {
+					b, _ := json.Marshal(request{Action: "remove", Link: link{ID: l.ID}})
+					if _, err := control(b); err != nil {
+						t.Error(err)
+					}
+				}()
+				l.Host = outer
+				l.PeerKey = key
+				s := storedLink{l, priv.String()}
+				dir := t.TempDir()
+				iran := newNode(config{Role: "iran", Port: 14563})
+				iran.dir = dir
+				if err = iran.add(s); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { iran.stopLinks() }()
+				saveBatchFromPanel(t, iran, l.ID, examplePorts)
+				check := func() {
+					t.Helper()
+					// The initiator can start before its peer binds the UDP port.
+					deadline := time.Now().Add(14 * time.Second)
+					for {
+						st := status{link: l}
+						stats(&st)
+						if st.Handshake > 0 {
+							break
+						}
+						if time.Now().After(deadline) {
+							t.Fatal("handshake timeout", st.Issue)
+						}
+						time.Sleep(200 * time.Millisecond)
+					}
+					m, e := measure(l.ips("iran"))
+					if e != nil || m.Mbps <= 0 || m.Lost > 1 {
+						t.Fatal(m, e)
+					}
+					st := status{link: l}
+					stats(&st)
+					if st.Handshake == 0 || st.Received == 0 || st.Sent == 0 {
+						t.Fatal(st)
+					}
+					t.Log("WireGuard handshake, UDP echo and TCP transfer passed")
+					checkBatchOverWireGuard(t)
+				}
+				check()
+				iran.stopLinks()
+				if err := exec.Command("systemctl", "restart", unit).Run(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = control([]byte("{}")); err != nil {
+					t.Fatal(err)
+				}
+				iran = newNode(config{Role: "iran", Port: 14563})
+				iran.dir = dir
+				if err := iran.restore(); err != nil {
+					t.Fatal(err)
+				}
+				if len(iran.forwards[l.ID]) != 28 {
+					t.Fatalf("did not restore all ports: %v", iran.forwardIssues)
+				}
+				time.Sleep(300 * time.Millisecond)
+				check()
+				saveBatchFromPanel(t, iran, l.ID, "")
+				if len(iran.forwards[l.ID]) != 0 {
+					t.Fatal("forwarding still enabled")
+				}
+				if err := iran.remove(l.ID); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }

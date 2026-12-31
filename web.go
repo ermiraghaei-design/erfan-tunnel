@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"mime"
@@ -160,25 +161,22 @@ func newHandler(n *node) http.Handler {
 			fail(w, 401, "وارد حساب شوید.")
 			return
 		}
+		cookie, _ := r.Cookie(cookieName)
+		session := cookie.Value
+		mutationError := func(err error) {
+			if errors.Is(err, needLogin) {
+				respond(w, 409, map[string]any{"error": err.Error(), "needLogin": true})
+				return
+			}
+			fail(w, 400, err.Error())
+		}
 		switch op {
 		case "logout":
+			n.logout(session)
 			respond(w, 200, struct{}{})
 		case "state":
-			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "links": n.snapshot()})
-		case "ports":
-			var body struct {
-				ID    string
-				Ports *string `json:"ports"`
-				target
-			}
-			if !decode(w, r, &body) {
-				return
-			}
-			if body.Ports == nil || !validID.MatchString(body.ID) {
-				fail(w, 400, "شناسه یا فهرست پورت‌ها معتبر نیست.")
-				return
-			}
-			body.target.Ports = *body.Ports
+			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "servers": n.catalog(session), "links": n.snapshot()})
+		case "ports", "fingerprint", "server-save", "server-remove", "tunnels":
 			select {
 			case n.pending <- struct{}{}:
 				defer func() { <-n.pending }()
@@ -186,42 +184,74 @@ func newHandler(n *node) http.Handler {
 				fail(w, 409, "درخواست دیگری در جریان است.")
 				return
 			}
-			if err := n.editPorts(body.ID, body.target); err != nil {
-				fail(w, 400, err.Error())
-				return
-			}
-			respond(w, 200, struct{}{})
-		case "fingerprint", "add":
-			var in target
-			if !decode(w, r, &in) {
-				return
-			}
-			if err := in.validate(n.c, op == "add"); err != nil {
-				fail(w, 400, err.Error())
-				return
-			}
-			select {
-			case n.pending <- struct{}{}:
-				defer func() { <-n.pending }()
-			default:
-				fail(w, 409, "درخواست دیگری در جریان است.")
-				return
-			}
-			if op == "fingerprint" {
-				_, fp, err := connect(in, true)
-				if err != nil {
-					fail(w, 400, err.Error())
+			switch op {
+			case "ports":
+				var body struct {
+					ID       string
+					Ports    *string
+					Protocol string
+					Password string
+				}
+				if !decode(w, r, &body) {
 					return
 				}
-				respond(w, 200, map[string]string{"fingerprint": fp})
-				return
+				if body.Ports == nil || !validID.MatchString(body.ID) {
+					fail(w, 400, "شناسه یا فهرست پورت‌ها معتبر نیست.")
+					return
+				}
+				in := target{Password: body.Password, forwardSpec: forwardSpec{Ports: *body.Ports, Protocol: body.Protocol}}
+				if err := n.editPorts(body.ID, in, session); err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, struct{}{})
+			case "server-remove":
+				var body struct{ ID string }
+				if !decode(w, r, &body) {
+					return
+				}
+				if err := n.removeServer(body.ID); err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, struct{}{})
+			case "tunnels":
+				var in tunnelInput
+				if !decode(w, r, &in) {
+					return
+				}
+				id, err := n.createTunnel(in, session)
+				if err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, map[string]string{"id": id})
+			case "fingerprint", "server-save":
+				var in serverInput
+				if !decode(w, r, &in) {
+					return
+				}
+				if op == "fingerprint" {
+					peer := in.record().target("")
+					if err := peer.validate(n.c, false); err != nil {
+						mutationError(err)
+						return
+					}
+					_, fp, err := connect(peer, true)
+					if err != nil {
+						mutationError(err)
+						return
+					}
+					respond(w, 200, map[string]string{"fingerprint": fp})
+					return
+				}
+				id, err := n.register(r.Context(), in, session)
+				if err != nil {
+					mutationError(err)
+					return
+				}
+				respond(w, 200, map[string]string{"id": id})
 			}
-			id, err := n.provision(r.Context(), in)
-			if err != nil {
-				fail(w, 400, err.Error())
-				return
-			}
-			respond(w, 200, map[string]string{"id": id})
 		case "test", "remove":
 			var body struct{ ID string }
 			if !decode(w, r, &body) {

@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.2.0"
+	version       = "v0.3.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"
 	configFile    = state + "/config.json"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The release build replaces the digests below with those of the two Linux binaries.
 set -euo pipefail
-version=v0.2.0
+version=v0.3.0
 amd64=@AMD64@
 arm64=@ARM64@
 base="https://github.com/ermiraghaei-design/erfan-tunnel/releases/download/$version"

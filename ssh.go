@@ -23,6 +23,7 @@ import (
 )
 
 type target struct {
+	Kind string
 	forwardSpec
 	Name        string `json:"name"`
 	Host        string `json:"host"`
@@ -43,8 +44,8 @@ func (in target) validate(c config, login bool) error {
 	if !validIP(in.Host) || ip == local || ip.IsPrivate() || in.SSHPort < 1 || in.SSHPort > 65535 || !userPattern.MatchString(in.User) {
 		return errors.New("آدرس عمومی سرور مقابل، پورت SSH یا نام کاربری معتبر نیست.")
 	}
-	if login && (len(in.Password) == 0 || len(in.Password) > 1024 || len(in.Name) > 128 || !strings.HasPrefix(in.Fingerprint, "SHA256:") || in.Port < 1024 || in.Port > 65535 || in.MTU < 1280 || in.MTU > 1420) {
-		return errors.New("رمز، اثر انگشت، پورت تونل یا MTU معتبر نیست.")
+	if login && (len(in.Password) == 0 || len(in.Password) > 1024 || len(in.Name) > 128 || !strings.HasPrefix(in.Fingerprint, "SHA256:")) {
+		return errors.New("نام، رمز یا اثر انگشت SSH معتبر نیست.")
 	}
 	return nil
 }
@@ -85,7 +86,7 @@ func connect(in target, discover bool) (*ssh.Client, string, error) {
 		}
 		return nil, "", errors.New("ورود SSH ناموفق بود. نام کاربری، رمز و امکان ورود با رمز را بررسی کنید.")
 	}
-	conn.SetDeadline(time.Now().Add(165 * time.Second))
+	conn.SetDeadline(time.Now().Add(reuseTime + 165*time.Second))
 	return ssh.NewClient(cc, ch, req), fingerprint, nil
 }
 
@@ -190,29 +191,13 @@ chmod 700 "$f"
 	}
 	return nil
 }
-func (n *node) provision(ctx context.Context, in target) (string, error) {
-	l, err := n.plan(in)
-	if err != nil {
-		return "", err
-	}
+func (n *node) provision(l link, conn *ssh.Client, prefix string) (string, error) {
 	priv, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		return "", err
 	}
-	conn, _, err := connect(in, false)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-	prefix := ""
-	if in.User != "root" {
-		prefix = "sudo -n "
-	}
-	if err = deploy(ctx, conn, n.c, prefix); err != nil {
-		return "", err
-	}
 	remote := l
-	remote.Name = n.c.IP
+	remote.Name = l.Name
 	remote.Host = n.c.IP
 	remote.PeerKey = priv.PublicKey().String()
 	data, _ := json.Marshal(request{Action: "add", Link: remote})
@@ -233,9 +218,7 @@ func (n *node) provision(ctx context.Context, in target) (string, error) {
 	return l.ID, nil
 }
 
-// Only Iran listens on the requested ports. An abroad panel needs a fresh,
-// host-key-pinned SSH login for each edit and keeps the last submitted list.
-func (n *node) editPorts(id string, in target) error {
+func (n *node) editPorts(id string, in target, session string) error {
 	if _, err := in.parse(n.c.Port); err != nil {
 		return err
 	}
@@ -248,29 +231,20 @@ func (n *node) editPorts(id string, in target) error {
 	if n.c.Role == "iran" {
 		return n.updatePorts(id, s.PeerKey, in.forwardSpec)
 	}
-	if in.Host != s.Host {
-		return errors.New("آدرس سرور با تونل مطابقت ندارد.")
-	}
-	in.MTU, in.Port = s.MTU, s.Port
-	if err := in.validate(n.c, true); err != nil {
+	server, err := n.server(serverID(s.Host))
+	if err != nil {
 		return err
 	}
 	key, err := wgtypes.ParseKey(s.PrivateKey)
 	if err != nil {
 		return errors.New("کلید تونل در دسترس نیست.")
 	}
-	conn, _, err := connect(in, false)
+	conn, err := n.serverConnection(server, session, in.Password)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	prefix := ""
-	if in.User != "root" {
-		prefix = "sudo -n "
-	}
-	if remoteVersion, err := runRemote(conn, prefix+binary+" version", nil); err != nil || remoteVersion != version {
-		return errors.New("نسخهٔ برنامهٔ ایران و دسترسی root یا sudo بدون رمز را بررسی کنید.")
-	}
+	prefix := server.prefix()
 	req := request{Action: "ports", Link: link{ID: id, PeerKey: key.PublicKey().String(), forwardSpec: in.forwardSpec}}
 	data, _ := json.Marshal(req)
 	out, err := runRemote(conn, prefix+binary+" enroll", bytes.NewReader(data))

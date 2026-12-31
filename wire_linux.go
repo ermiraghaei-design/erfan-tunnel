@@ -106,7 +106,7 @@ func up(s storedLink, role string) error {
 	_, allowed, _ := net.ParseCIDR(remote + "/32")
 	p := wgtypes.PeerConfig{PublicKey: peer, ReplaceAllowedIPs: true, AllowedIPs: []net.IPNet{*allowed}}
 	cfg := wgtypes.Config{PrivateKey: &priv, ReplacePeers: true}
-	if role == "iran" {
+	if s.initiates(role) {
 		keep := 25 * time.Second
 		p.PersistentKeepaliveInterval = &keep
 		p.Endpoint = &net.UDPAddr{IP: net.ParseIP(s.Host), Port: s.Port}

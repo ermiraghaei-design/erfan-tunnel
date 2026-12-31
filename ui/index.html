@@ -41,30 +41,36 @@
     <button class="secondary" id="logout"><svg><use href="#exit"/></svg>خروج</button>
  </div></header>
  <main class="wrap">
-    <div class="bar title"><div><h1>مدیریت تونل‌ها</h1>
+    <nav class="tabs" aria-label="مدیریت اتصال‌ها">
+     <button id="serversTab" aria-controls="serverList"><svg><use href="#server"/></svg>سرورها <span id="serverCount"></span></button>
+     <button id="tunnelsTab" aria-controls="links"><svg><use href="#activity"/></svg>تونل‌ها <span id="linkCount"></span></button>
+    </nav>
+    <div class="bar title"><div><h1 id="pageTitle">مدیریت سرورها</h1>
       <p class="host"><svg><use href="#server"/></svg><span id="role"></span><bdi id="ip"></bdi></p>
-    </div><button id="open" class="primary"><svg><use href="#plus"/></svg>افزودن سرور</button></div>
-    <div class="overview card">
+    </div><button id="open" class="primary"><svg><use href="#plus"/></svg><span id="actionText">افزودن سرور</span></button></div>
+    <div class="overview card" id="overview">
       <div><span>تونل متصل</span><strong id="active"></strong></div>
       <div><span>کل دریافت</span><strong id="rx" dir="ltr"></strong></div>
       <div><span>کل ارسال</span><strong id="tx" dir="ltr"></strong></div>
     </div>
     <p class="error" id="notice" role="alert"></p>
-    <div class="bar listhead"><h2>سرورهای متصل به پنل</h2><small id="sync"></small></div>
+    <div class="bar listhead"><h2 id="listTitle">سرورهای ثبت‌شده</h2><small id="sync"></small></div>
     <div class="card empty" id="empty">
       <div class="illustration" aria-hidden="true"><div><svg><use href="#server"/></svg></div><i></i><img src="/mark.svg" alt=""><i></i><div><svg><use href="#server"/></svg></div></div>
-      <h2>هنوز تونلی نساخته‌اید</h2>
+      <h2 id="emptyTitle">هنوز سروری ثبت نکرده‌اید</h2>
       <p id="emptyText"></p>
+      <button class="secondary" id="goServers" hidden>مدیریت سرورها</button>
     </div>
+    <section id="serverList"></section>
     <section id="links"></section>
-    <footer><span dir="ltr" id="version"></span><span>آمار ترافیک از آخرین راه‌اندازی هر تونل</span></footer>
+    <footer><span dir="ltr" id="version"></span><span id="footnote"></span></footer>
  </main>
 </div>
-<dialog id="addDialog">
- <form id="add">
+<dialog id="serverDialog">
+ <form id="serverForm">
   <div class="bar"><h2 id="addTitle"></h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
   <fieldset id="address">
-   <p id="sshHint">برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.</p>
+   <p>ثبت سرور، سرویس مقصد را آماده می‌کند. ساخت تونل را بعداً در بخش تونل‌ها انجام می‌دهید.</p>
    <div id="newTarget">
     <label>نام سرور <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً فرانکفورت"></label>
     <label>آدرس عمومی IPv4 یا IPv6<input name="host" dir="ltr" placeholder="203.0.113.10" required autocomplete="off"></label>
@@ -73,11 +79,38 @@
     <label>نام کاربری SSH<input name="user" dir="ltr" required value="root" autocomplete="off"></label>
     <label>پورت SSH<input name="sshPort" dir="ltr" type="number" value="22" min="1" max="65535" required></label>
    </div>
-   <div class="two" id="wireFields">
+   <small>برای نصب، دسترسی root یا sudo بدون رمز لازم است.</small>
+  </fieldset>
+  <fieldset id="verify" disabled hidden>
+   <p>اثر انگشت SSH را با خروجی دستور زیر در کنسول سرور مقابل مقایسه کنید.</p>
+   <code dir="ltr">for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done</code>
+   <bdi id="remoteHost"></bdi>
+   <code id="fingerprint" dir="ltr"></code>
+   <label class="agree"><input type="checkbox" required name="confirm">این اثر انگشت را تأیید می‌کنم.</label>
+   <label>رمز SSH<input type="password" dir="ltr" required name="secret" autocomplete="off"></label>
+   <small>رمز ذخیره نمی‌شود. تا ۵ دقیقه می‌توانید یک بار از همین اتصال برای ساخت تونل استفاده کنید.</small>
+  </fieldset>
+  <p class="error" role="alert" id="addError"></p>
+  <div class="actions"><button class="primary" id="next">بررسی هویت سرور</button><button type="button" class="secondary" id="back" hidden>بازگشت</button></div>
+ </form>
+</dialog>
+<dialog id="tunnelDialog">
+ <form id="tunnelForm">
+  <div class="bar"><h2 id="tunnelTitle">ساخت تونل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <p id="editHint" hidden></p>
+  <fieldset id="tunnelSetup">
+   <label>سرور مقابل<select id="destination" name="serverId" required></select></label>
+   <label>نام تونل <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً وب‌سایت اصلی"></label>
+   <label>نوع تونل<select name="kind" id="kind" required>
+    <option value="wireguard">WireGuard مستقیم · شروع از ایران</option>
+    <option value="wireguard-reverse">WireGuard معکوس · شروع از خارج</option>
+   </select></label>
+   <div class="two">
     <label>پورت UDP تونل<input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
     <label>اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
    </div>
-   <small id="wireHint">پورت UDP را روی سرور خارج برای IP ایران باز کنید.</small>
+   <small id="wireHint"></small>
+  </fieldset>
    <div class="forwardForm">
     <div class="bar"><label for="ports">فوروارد پورت‌ها</label><button type="button" id="preset">افزودن ۱۴ پورت نمونه</button></div>
     <textarea id="ports" name="ports" rows="2" dir="ltr" maxlength="1536" placeholder="80,443,8080" spellcheck="false" autocomplete="off"></textarea>
@@ -88,33 +121,41 @@
     </div>
     <small>هر پورت روی همهٔ آدرس‌های ایران به همان پورت در IP داخلی خارج وصل می‌شود. برای غیرفعال کردن فوروارد، فهرست را خالی بگذارید.</small>
    </div>
-  </fieldset>
-  <fieldset id="verify" disabled hidden>
-   <p>اثر انگشت SSH را با خروجی دستور زیر در کنسول سرور مقابل مقایسه کنید.</p>
-   <code dir="ltr">for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done</code>
-   <bdi id="remoteHost"></bdi>
-   <code id="fingerprint" dir="ltr"></code>
-   <label class="agree"><input type="checkbox" required name="confirm">این اثر انگشت را تأیید می‌کنم.</label>
-   <label>رمز SSH<input type="password" dir="ltr" required name="secret" autocomplete="off"></label>
-   <small>رمز SSH فقط برای همین درخواست استفاده می‌شود.</small>
-   <code id="confirmPorts" dir="ltr" hidden></code>
-  </fieldset>
-  <p class="error" role="alert" id="addError"></p>
-  <div class="actions"><button class="primary" id="next">بررسی هویت سرور</button><button type="button" class="secondary" id="back" hidden>بازگشت</button></div>
+  <label id="loginNeeded" hidden>رمز SSH سرور انتخابی<input name="password" type="password" autocomplete="off" dir="ltr" disabled></label>
+  <p class="error" id="tunnelError" role="alert"></p>
+  <div class="actions"><button class="primary" id="saveTunnel">ساخت تونل</button></div>
  </form>
 </dialog>
 <dialog id="removeDialog">
  <form id="remove">
-  <div class="bar"><h2>حذف تونل از این سرور</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
-  <p>ارتباط تونل قطع خواهد شد. برای حذف تنظیمات سمت مقابل، این دستور را روی همان سرور اجرا کنید.</p>
+  <div class="bar"><h2 id="removeTitle"></h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <p id="removeMessage"></p>
   <code dir="ltr" id="removeCommand"></code>
   <div class="actions"><button class="danger">حذف از این سرور</button><button class="secondary close" type="button">انصراف</button></div>
  </form>
 </dialog>
+<template id="serverRow">
+ <article class="card serverCard">
+  <div class="bar">
+   <div class="identity"><div class="badge"><svg><use href="#server"/></svg></div>
+    <div><h2 class="name"></h2><bdi class="endpoint"></bdi></div></div>
+   <span class="status"></span>
+  </div>
+  <div class="bar bottom">
+   <div class="actions">
+    <button class="secondary createFor">ساخت تونل</button>
+    <button class="configure"></button>
+   </div>
+   <div class="actions"><small class="count"></small>
+    <button class="icon delete" aria-label="حذف سرور" title="حذف سرور"><svg><use href="#trash"/></svg></button>
+   </div>
+  </div>
+ </article>
+</template>
 <template id="row">
  <article class="card tunnel">
    <div class="bar"><div class="identity"><div class="badge"><svg><use href="#server"/></svg></div>
-    <div><h2 class="name"></h2><bdi class="endpoint"></bdi></div></div><span class="status"></span></div>
+    <div><h2 class="name"></h2><bdi class="endpoint"></bdi><small class="peerLabel"></small></div></div><span class="status"></span></div>
    <div class="details">
     <div>IP داخلی این سرور<bdi class="local"></bdi></div>
     <div>IP داخلی مقصد<bdi class="remote"></bdi></div>

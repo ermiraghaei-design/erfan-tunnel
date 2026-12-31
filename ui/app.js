@@ -5,7 +5,10 @@ const metrics = new Map();
 let state, pending, selected, running, editing, refreshing = false, epoch = 0;
 const preset = '85,80,8080,2095,8880,2052,8443,443,2086,2087,2053,2020,2082,2054';
 const protocolLabel = code => code==='both' ? 'TCP + UDP' : (code || 'tcp').toUpperCase();
-const add = $('add'), fields = add.elements;
+let tab, serverEdit;
+const serverForm=$('serverForm'), ssh=serverForm.elements;
+const tunnelForm=$('tunnelForm'), fields=tunnelForm.elements;
+const findServer=id=>state.servers.find(s=>s.id===id);
 const setError = (id, message='') => { $(id).textContent = message; };
 const visible = (el, yes) => { el.hidden = !yes; };
 
@@ -22,7 +25,10 @@ function showLogin() {
   state = null;
   pending = null;
   metrics.clear();
-  $('addDialog').close();
+  tab=null;
+  $('serverDialog').close();
+  $('tunnelDialog').close();
+  $('serverList').replaceChildren();
   $('removeDialog').close();
   $('links').replaceChildren();
   $('password').value = '';
@@ -41,7 +47,7 @@ async function api(action, body={}) {
   } catch { throw Error('ارتباط با پنل قطع شد. دوباره تلاش کنید.'); }
   const data = await res.json();
   if (res.status===401 && action!=='login') showLogin();
-  if (!res.ok) throw Error(data.error || 'درخواست انجام نشد.');
+  if (!res.ok) throw Object.assign(Error(data.error || 'درخواست انجام نشد.'),{needLogin:data.needLogin});
   return data;
 }
 
@@ -88,17 +94,14 @@ function renderLink(l) {
     el.id='link-'+l.id;
     $('links').append(el);
     el.querySelector('.test').onclick = () => testLink(l.id);
-    el.querySelector('.editPorts').onclick = () => openForm(state.links.find(link=>link.id===l.id));
-    el.querySelector('.delete').onclick = () => {
-      selected=l.id;
-      $('removeCommand').textContent='sudo erfan-tunnel remove '+l.id;
-      $('removeDialog').showModal();
-    };
+    el.querySelector('.editPorts').onclick = () => openTunnel(l.serverId,state.links.find(link=>link.id===l.id));
+    el.querySelector('.delete').onclick = () => askRemove('remove',l);
   }
   const find = cls => el.querySelector('.'+cls);
   const put = (cls,text) => { find(cls).textContent=text; };
   put('name',l.name);
   put('endpoint',l.host+'  ·  UDP '+l.port+'  ·  MTU '+l.mtu);
+  put('peerLabel',(l.kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم')+' · '+(findServer(l.serverId)?.name || l.host));
   put('local',l.local);
   put('remote',l.remote);
   put('when',age(l.handshake));
@@ -128,9 +131,62 @@ function renderLink(l) {
     }));
   }
 }
+function renderServers() {
+  const list=$('serverList');
+  for(const el of Array.from(list.children)){
+    if(!state.servers.some(s=>'server-'+s.id===el.id))el.remove();
+  }
+  for(const s of state.servers){
+    let el=$('server-'+s.id);
+    if(!el){
+      el=$('serverRow').content.firstElementChild.cloneNode(true);
+      el.id='server-'+s.id;
+      list.append(el);
+    }
+    const get=cls=>el.querySelector('.'+cls);
+    get('name').textContent=s.name;
+    const host=s.host.includes(':')?'['+s.host+']':s.host;
+    get('endpoint').textContent=s.user+'@'+host+':'+s.sshPort;
+    get('count').textContent=fa(s.count)+' تونل';
+    get('status').textContent=s.ready?'آمادهٔ ساخت تونل':s.fingerprint?'ثبت‌شده':'نیاز به تأیید';
+    get('status').classList.toggle('online',!!s.fingerprint);
+    get('configure').textContent=s.fingerprint?'ویرایش':'تأیید سرور';
+    get('configure').onclick=()=>openServer(s);
+    visible(get('createFor'),!!s.fingerprint);
+    get('createFor').onclick=()=>{switchTab('tunnels');openTunnel(s.id);};
+    visible(get('delete'),!s.count);
+    get('delete').onclick=()=>askRemove('server-remove',s);
+  }
+}
+function switchTab(next) {
+  tab=next;
+  setError('notice');
+  render();
+}
+$('serversTab').onclick=$('goServers').onclick=()=>switchTab('servers');
+$('tunnelsTab').onclick=()=>switchTab('tunnels');
+
 function render() {
   if (!state) return;
-  const {ip,links,role,version}=state;
+  const {ip,links,role,version,servers}=state;
+  tab ||= links.length?'tunnels':'servers';
+  const serverPage=tab==='servers';
+  const available=servers.some(s=>s.fingerprint);
+  $('serversTab').setAttribute('aria-pressed',String(serverPage));
+  $('tunnelsTab').setAttribute('aria-pressed',String(!serverPage));
+  $('serverCount').textContent=fa(servers.length);
+  $('linkCount').textContent=fa(links.length);
+  $('pageTitle').textContent=serverPage?'مدیریت سرورها':'مدیریت تونل‌ها';
+  $('actionText').textContent=serverPage?'افزودن سرور':'ساخت تونل';
+  $('open').disabled=!serverPage && !available;
+  $('listTitle').textContent=serverPage?'سرورهای ثبت‌شده':'تونل‌های من';
+  $('emptyTitle').textContent=serverPage?'هنوز سروری ثبت نکرده‌اید':'هنوز تونلی نساخته‌اید';
+  $('footnote').textContent=serverPage?'هر سرور می‌تواند چند تونل داشته باشد.':'آمار ترافیک از آخرین راه‌اندازی هر تونل';
+  visible($('serverList'),serverPage);
+  visible($('overview'),!serverPage);
+  visible($('links'),!serverPage);
+  visible($('goServers'),!serverPage && !available);
+  renderServers();
   const iran=role==='iran';
   $('role').textContent='سرور '+(iran?'ایران':'خارج');
   $('ip').textContent=ip;
@@ -138,8 +194,9 @@ function render() {
   $('active').textContent=fa(links.filter(connected).length)+' از '+fa(links.length);
   $('rx').textContent=size(links.reduce((n,l)=>n+l.received,0));
   $('tx').textContent=size(links.reduce((n,l)=>n+l.sent,0));
-  $('emptyText').textContent='برای شروع، سرور '+(iran?'خارج':'ایران')+' را با آدرس IP و مشخصات SSH اضافه کنید.';
-  visible($('empty'),!links.length);
+  $('emptyText').textContent=serverPage ? 'سرور '+(iran?'خارج':'ایران')+' را با IP و مشخصات SSH ثبت کنید.' :
+    available?'برای ساخت تونل، یکی از سرورهای ثبت‌شده را انتخاب کنید.':'ابتدا در بخش سرورها یک سرور ثبت یا تأیید کنید.';
+  visible($('empty'),serverPage?!servers.length:!links.length);
   for(const el of Array.from($('links').children)){
     if (!links.some(l=>'link-'+l.id===el.id)) el.remove();
   }
@@ -148,8 +205,9 @@ function render() {
   visible($('dash'),true);
 }
 async function refresh() {
-  if(refreshing) return;
-  refreshing=true;
+  if(refreshing) { await refreshing; return refresh(); }
+  let finish;
+  refreshing=new Promise(resolve=>{finish=resolve;});
   const current=epoch;
   try {
     const next=await api('state');
@@ -161,7 +219,7 @@ async function refresh() {
     if(!state) {
       if($('login').hidden) { showLogin(); setError('authError',err.message); }
     } else { $('sync').textContent='به‌روزرسانی ناموفق'; }
-  } finally {refreshing=false;}
+  } finally {refreshing=false;finish();}
 }
 async function testLink(id) {
   running=id;
@@ -189,92 +247,160 @@ $('preset').onclick=()=>{
   fields.ports.value=[...new Set([...portValues(),...preset.split(',')])].join(', ');
   countPorts();
 };
-const localEdit=()=>editing && state?.role==='iran';
-const submitLabel=verify=>localEdit() || (editing && verify) ? 'ذخیرهٔ پورت‌ها' : verify ? 'نصب و ساخت تونل' : 'بررسی هویت سرور';
-function step(verify) {
+$('open').onclick=()=>tab==='servers'?openServer():openTunnel();
+document.querySelectorAll('.close').forEach(btn=>{btn.onclick=()=>btn.closest('dialog').close();});
+
+function serverStep(verify) {
   visible($('address'),!verify);
   visible($('verify'),verify);
   visible($('back'),verify);
   $('address').disabled=verify;
   $('verify').disabled=!verify;
-  fields.secret.value='';
-  fields.confirm.checked=false;
-  $('next').textContent=submitLabel(verify);
-  if (verify) {
-    visible($('confirmPorts'),!!pending.ports);
-    $('confirmPorts').textContent=protocolLabel(pending.protocol)+' · '+pending.ports;
-  }
-  $('addDialog').scrollTop=0;
+  ssh.secret.value='';
+  ssh.confirm.checked=false;
+  $('next').textContent=verify?'تأیید و ثبت سرور':'بررسی هویت سرور';
+  $('serverDialog').scrollTop=0;
   setError('addError');
 }
-function openForm(link=null){
-  editing=link;
-  setError('notice');
-  add.reset();
-  $('addTitle').textContent=link?'فوروارد پورت‌ها':'افزودن سرور '+(state.role==='iran'?'خارج':'ایران');
-  for(const id of ['newTarget','wireFields','wireHint'])visible($(id),!link);
-  visible($('sshFields'),!localEdit());
-  $('sshHint').textContent=link ? (localEdit() ? 'مقصد در سرور خارج · '+link.remote :
-    'برای جایگزینی فهرست روی سرور ایران، ورود دوباره به SSH لازم است. '+link.host) :
-    'برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.';
-  if(link){
-    fields.host.value=link.host;
-    fields.ports.value=(link.ports || '').split(',').join(', ');
-    fields.protocol.value=link.protocol || 'tcp';
+function openServer(server=null) {
+  serverEdit=server;
+  serverForm.reset();
+  $('addTitle').textContent=server?(server.fingerprint?'ویرایش سرور':'تأیید سرور'):'افزودن سرور '+(state.role==='iran'?'خارج':'ایران');
+  ssh.host.readOnly=!!server;
+  if(server){
+    ssh.name.value=server.name;
+    ssh.host.value=server.host;
+    ssh.user.value=server.user;
+    ssh.sshPort.value=server.sshPort;
   }
-  countPorts();
-  step(false);
-  if(state.role==='abroad'){
-    let port=51820;
-    while(state.links.some(l=>l.port===port) && port<65535)port++;
-    fields.port.value=port;
-  }
-  $('addDialog').showModal();
+  serverStep(false);
+  $('serverDialog').showModal();
 }
-$('open').onclick=()=>openForm();
-$('back').onclick=()=>step(false);
-document.querySelectorAll('.close').forEach(btn=>{btn.onclick=()=>btn.closest('dialog').close();});
-$('addDialog').onclose=()=>{add.reset();pending=null;editing=null;};
-$('addDialog').oncancel=e=>{if($('next').disabled)e.preventDefault();};
-add.onsubmit=async e=>{
+$('back').onclick=()=>serverStep(false);
+$('serverDialog').onclose=()=>{serverForm.reset();pending=null;serverEdit=null;};
+$('serverDialog').oncancel=e=>{if($('next').disabled)e.preventDefault();};
+serverForm.onsubmit=async e=>{
   e.preventDefault();
   const verify=!$('verify').hidden;
-  const btn=$('next'),close=add.querySelector('.close');
+  const btn=$('next'),close=serverForm.querySelector('.close');
   btn.disabled=close.disabled=$('back').disabled=true;
   setError('addError');
-  btn.textContent=localEdit() || (editing && verify)?'در حال ذخیره…':verify?'در حال راه‌اندازی دو سرور…':'در حال بررسی…';
+  btn.textContent=verify?'در حال آماده‌سازی سرور…':'در حال بررسی…';
   try {
-    const spec={ports:portValues().join(','),protocol:fields.protocol.value};
-    if(localEdit()){
-      await api('ports',{id:editing.id,...spec});
-      $('addDialog').close();
-      await refresh();
-    }else if(!verify){
-      pending={name:fields.name.value.trim(),host:fields.host.value.trim(),user:fields.user.value.trim(),
-        sshPort:+fields.sshPort.value,port:+fields.port.value,mtu:+fields.mtu.value,...spec};
+    if(!verify){
+      pending={id:serverEdit?.id,name:ssh.name.value.trim(),host:ssh.host.value.trim(),user:ssh.user.value.trim(),sshPort:+ssh.sshPort.value};
       const {fingerprint}=await api('fingerprint',pending);
       pending.fingerprint=fingerprint;
       $('fingerprint').textContent=fingerprint;
       $('remoteHost').textContent=pending.user+' @ '+pending.host;
-      step(true);
+      serverStep(true);
     }else{
-      const task=api(editing?'ports':'add',{...pending,id:editing?.id,password:fields.secret.value});
-      fields.secret.value='';
+      const task=api('server-save',{...pending,password:ssh.secret.value});
+      ssh.secret.value='';
       await task;
-      $('addDialog').close();
+      $('serverDialog').close();
       await refresh();
     }
   }catch(err){
     setError('addError',err.message);
-    btn.textContent=submitLabel(verify);
+    btn.textContent=verify?'تأیید و ثبت سرور':'بررسی هویت سرور';
   }finally{btn.disabled=close.disabled=$('back').disabled=false;}
 };
+
+function passwordBox(show){
+  visible($('loginNeeded'),show);
+  fields.password.value='';
+  fields.password.required=show;
+  fields.password.disabled=!show;
+}
+function destinationChanged() {
+  const s=findServer(fields.serverId.value);
+  const localEdit=editing && state.role==='iran';
+  passwordBox(!localEdit && s && !s.ready);
+  setError('tunnelError');
+  suggestPort();
+}
+function suggestPort(){
+  const reverse=fields.kind.value==='wireguard-reverse';
+  const receiver=reverse?'iran':'abroad';
+  $('wireHint').textContent='پورت UDP تونل را روی سرور '+(reverse?'ایران':'خارج')+' برای IP طرف مقابل باز کنید.';
+  let port=51820;
+  const used=state.links.filter(l=>l.kind===fields.kind.value &&
+    (receiver===state.role || l.serverId===fields.serverId.value));
+  while(used.some(l=>l.port===port) && port<65535)port++;
+  fields.port.value=port;
+}
+fields.serverId.onchange=destinationChanged;
+fields.kind.onchange=suggestPort;
+function openTunnel(serverId='',link=null){
+  const options=state.servers.filter(s=>s.fingerprint);
+  if(link && state.role==='abroad' && !findServer(serverId)?.fingerprint){
+    switchTab('servers');
+    setError('notice','برای تغییر پورت‌ها، ابتدا سرور ایران را تأیید کنید.');
+    return;
+  }
+  editing=link;
+  tunnelForm.reset();
+  const title=link?'فوروارد پورت‌ها':'ساخت تونل';
+  $('tunnelTitle').textContent=title;
+  $('saveTunnel').textContent=link?'ذخیرهٔ پورت‌ها':title;
+  visible($('tunnelSetup'),!link);
+  $('tunnelSetup').disabled=!!link;
+  visible($('editHint'),!!link);
+  fields.serverId.replaceChildren(new Option('انتخاب سرور…',''),...options.map(s=>new Option(s.name+' · '+s.host,s.id)));
+  fields.serverId.value=serverId || (options.length===1 ? options[0].id : '');
+  if(link){
+    $('editHint').textContent=link.name+' · '+link.host;
+    fields.ports.value=(link.ports || '').split(',').join(', ');
+    fields.protocol.value=link.protocol || 'tcp';
+  }
+  countPorts();
+  destinationChanged();
+  $('tunnelDialog').showModal();
+}
+$('tunnelDialog').onclose=()=>{editing=null;tunnelForm.reset();};
+$('tunnelDialog').oncancel=e=>{if($('saveTunnel').disabled)e.preventDefault();};
+tunnelForm.onsubmit=async e=>{
+  e.preventDefault();
+  const btn=$('saveTunnel'),close=tunnelForm.querySelector('.close');
+  const spec={ports:portValues().join(','),protocol:fields.protocol.value,password:fields.password.value};
+  fields.password.value='';
+  const body=editing?{id:editing.id,...spec}:{serverId:fields.serverId.value,name:fields.name.value.trim(),
+    kind:fields.kind.value,port:+fields.port.value,mtu:+fields.mtu.value,...spec};
+  btn.disabled=close.disabled=true;
+  const label=btn.textContent;
+  btn.textContent=editing?'در حال ذخیره…':'در حال ساخت تونل…';
+  setError('tunnelError');
+  try{
+    await api(editing?'ports':'tunnels',body);
+    $('tunnelDialog').close();
+    await refresh();
+  }catch(err){
+    if(err.needLogin || (!editing || state?.role==='abroad') && fields.password.disabled){
+      await refresh();
+      if(err.needLogin || !findServer(fields.serverId.value)?.ready)passwordBox(true);
+    }
+    setError('tunnelError',err.message);
+    $('tunnelDialog').scrollTop=$('tunnelDialog').scrollHeight;
+  }finally{btn.disabled=close.disabled=false;btn.textContent=label;}
+};
+function askRemove(op,item){
+  selected={op,id:item.id};
+  const server=op==='server-remove';
+  $('removeTitle').textContent=server?'حذف سرور از فهرست':'حذف تونل از این سرور';
+  $('removeMessage').textContent=server?'مشخصات «'+item.name+'» از این پنل پاک می‌شود. سرویس روی سرور مقابل باقی می‌ماند.':
+    'ارتباط تونل قطع خواهد شد. برای حذف تنظیمات سمت مقابل، این دستور را روی همان سرور اجرا کنید.';
+  visible($('removeCommand'),!server);
+  $('removeCommand').textContent=server?'':'sudo erfan-tunnel remove '+item.id;
+  $('remove').querySelector('.danger').textContent=server?'حذف از فهرست':'حذف از این سرور';
+  $('removeDialog').showModal();
+}
 $('remove').onsubmit=async e=>{
   e.preventDefault();
   $('removeDialog').close();
   setError('notice');
-  try{await api('remove',{id:selected});metrics.delete(selected);await refresh();}
+  try{await api(selected.op,{id:selected.id});metrics.delete(selected.id);await refresh();}
   catch(err){setError('notice',err.message);}
 };
 refresh();
-setInterval(()=>{if(state && !document.hidden)refresh();},6000);
+setInterval(()=>{if(state && !document.hidden && !refreshing)refresh();},6000);
