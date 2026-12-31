@@ -52,17 +52,31 @@ func TestPortList(t *testing.T) {
 // Echo endpoints are test-only and listen on the selected loopback or private IP.
 func startEcho(t *testing.T, host, port string) string {
 	t.Helper()
-	tcp, err := net.Listen("tcp4", net.JoinHostPort(host, port))
+	// Windows can reserve a different set of ephemeral ports for each
+	// protocol. Keep a candidate only after both sockets are bound.
+	var tcp net.Listener
+	var udp net.PacketConn
+	var err error
+	for range 32 {
+		udp, err = net.ListenPacket("udp4", net.JoinHostPort(host, port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := strconv.Itoa(udp.LocalAddr().(*net.UDPAddr).Port)
+		tcp, err = net.Listen("tcp4", net.JoinHostPort(host, candidate))
+		if err == nil {
+			port = candidate
+			break
+		}
+		udp.Close()
+		if port != "0" {
+			t.Fatal(err)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { tcp.Close() })
-	port = strconv.Itoa(tcp.Addr().(*net.TCPAddr).Port)
-	udp, err := net.ListenPacket("udp4", net.JoinHostPort(host, port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { udp.Close() })
+	t.Cleanup(func() { tcp.Close(); udp.Close() })
 	go func() {
 		for {
 			c, err := tcp.Accept()
