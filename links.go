@@ -371,6 +371,15 @@ func (n *node) accept(req request) response {
 			return response{Error: err.Error()}
 		}
 		return response{PublicKey: id}
+	case "inspect":
+		if n.c.Port == 0 {
+			return response{Error: "panel required"}
+		}
+		data, err := json.Marshal(n.snapshot())
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		return response{PublicKey: string(data)}
 	case "ssh-remember", "ssh-check":
 		if n.c.Port == 0 || req.Credential == nil {
 			return response{Error: "panel required"}

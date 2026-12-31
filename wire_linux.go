@@ -52,7 +52,11 @@ func (n *node) upLocal(l link, src, dst, parent string) error {
 	case sit, nestedIP:
 		dev = &netlink.Sittun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPV6}
 	case gre, gre6:
-		dev = &netlink.Gretun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1}
+		g := &netlink.Gretun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1}
+		if l.Kind == gre6 {
+			g.IKey, g.OKey = uint32(l.Slot+1), uint32(l.Slot+1)
+		}
+		dev = g
 	default:
 		return errors.New("unknown IP tunnel")
 	}

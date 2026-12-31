@@ -34,6 +34,7 @@ type tlsLinkConfig struct {
 	Certificate []byte
 	PrivateKey  []byte
 	PeerCert    []byte
+	Secret      []byte `json:",omitempty"`
 }
 
 type tlsForward struct {
@@ -45,6 +46,10 @@ type tlsForward struct {
 	issue    string
 	address  string
 	online   atomic.Bool
+	kind     string
+	peerCert []byte
+	secret   []byte
+	waiting  chan reverseJob
 }
 
 func newTunnelCert(host net.IP, usage x509.ExtKeyUsage) ([]byte, []byte, error) {
@@ -93,6 +98,13 @@ func newTLSForward(cfg tlsLinkConfig, receiver bool) (*tlsForward, error) {
 			return nil
 		},
 	}
+	if cfg.web() {
+		identity.NextProtos = []string{"http/1.1"}
+		identity.VerifyConnection = nil
+	}
+	if cfg.reverse() {
+		receiver = !receiver
+	}
 	if receiver {
 		identity.ClientAuth = tls.RequireAndVerifyClientCert
 		identity.ClientCAs = peers
@@ -101,7 +113,7 @@ func newTLSForward(cfg tlsLinkConfig, receiver bool) (*tlsForward, error) {
 		identity.ServerName = cfg.Host
 		identity.ClientSessionCache = tls.NewLRUClientSessionCache(32)
 	}
-	return &tlsForward{config: cfg, identity: identity, address: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))}, nil
+	return &tlsForward{config: cfg, identity: identity, address: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), kind: cfg.Kind, peerCert: cfg.PeerCert, secret: cfg.Secret, waiting: make(chan reverseJob)}, nil
 }
 
 func publicIPv6(host string) bool {
@@ -112,12 +124,13 @@ func publicIPv6(host string) bool {
 func (n *node) tlsFile(id string) string { return filepath.Join(n.dir, id+".tls-link") }
 
 func (n *node) validateTLS(cfg tlsLinkConfig) error {
-	if cfg.Kind != tlsIPv6 || !validID.MatchString(cfg.ID) || !publicIPv6(cfg.Host) ||
+	if !cfg.stream() || !validID.MatchString(cfg.ID) || !(publicIPv4(cfg.Host) || publicIPv6(cfg.Host)) ||
+		(cfg.Kind == tlsIPv6 && !publicIPv6(cfg.Host)) || (cfg.Kind == tlsIPv4 && !publicIPv4(cfg.Host)) || (cfg.plain() && len(cfg.Secret) != 32) ||
 		cfg.Port < 1024 || cfg.Port > 65535 || len(cfg.Name) > 128 {
-		return errors.New("نشانی IPv6 عمومی، نام یا پورت TLS معتبر نیست.")
+		return errors.New("نشانی عمومی، نام یا پورت تونل TCP معتبر نیست.")
 	}
 	if n.c.Role == "abroad" && cfg.Ports != "" {
-		return errors.New("فوروارد TLS باید از سمت ایران تنظیم شود.")
+		return errors.New("فوروارد TCP باید از سمت ایران تنظیم شود.")
 	}
 	return nil
 }
@@ -125,7 +138,7 @@ func (n *node) validateTLS(cfg tlsLinkConfig) error {
 // The caller holds n.mu. Persist only after every added listener has bound.
 func (n *node) applyTLS(t *tlsForward, cfg tlsLinkConfig, persist bool) error {
 	if cfg.Protocol != "" && cfg.Protocol != "tcp" {
-		return errors.New("تونل TLS فقط از TCP پشتیبانی می‌کند.")
+		return errors.New("این نوع تونل فقط از TCP پشتیبانی می‌کند.")
 	}
 	keys, err := cfg.parse(n.c.Port)
 	if err != nil {
@@ -137,37 +150,68 @@ func (n *node) applyTLS(t *tlsForward, cfg tlsLinkConfig, persist bool) error {
 		}
 		return nil
 	}
-	switch {
-	case !cfg.Enabled:
+	if !cfg.Enabled {
 		if err := save(); err != nil {
 			return err
 		}
 		t.stop()
+		t.config = cfg
+		t.issue = ""
+		return nil
+	}
+	if (n.c.Role == "abroad") != cfg.reverse() && t.listener == nil {
+		bind := &net.TCPAddr{IP: net.ParseIP(cfg.Host), Port: cfg.Port}
+		if cfg.reverse() {
+			bind.IP = net.ParseIP(cfg.Source)
+			if bind.IP == nil || cfg.Source != n.c.IP {
+				return errors.New("آدرس دریافت‌کنندهٔ تونل معکوس معتبر نیست.")
+			}
+		}
+		listener, err := net.ListenTCP("tcp", bind)
+		if err != nil {
+			return fmt.Errorf("پورت TCP تونل روی سرور دریافت‌کننده در دسترس نیست (%w)", err)
+		}
+		t.listener = listener
+	}
+	switch {
 	case n.c.Role == "iran":
 		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dialData}
 		group, err := t.ports.replace(path, keys, save)
 		if err != nil {
+			if t.cancel == nil && t.listener != nil {
+				t.listener.Close()
+				t.listener = nil
+			}
 			return err
 		}
 		t.ports = group
 		if t.cancel == nil {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.cancel = cancel
+			if cfg.reverse() {
+				go t.serve(ctx, t.listener, n.c.Port)
+			}
 			go t.monitor(ctx)
 		}
-	case t.listener == nil:
-		bind := &net.TCPAddr{IP: net.ParseIP(cfg.Host), Port: cfg.Port}
-		listener, err := net.ListenTCP("tcp6", bind)
-		if err != nil {
-			return fmt.Errorf("پورت TCP تونل روی IPv6 مقصد در دسترس نیست (%w).", err)
-		}
+	case t.cancel == nil:
 		if err := save(); err != nil {
-			listener.Close()
+			if t.listener != nil {
+				t.listener.Close()
+				t.listener = nil
+			}
 			return err
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		t.listener, t.cancel = listener, cancel
-		go t.serve(ctx, listener, n.c.Port)
+		t.cancel = cancel
+		if cfg.reverse() {
+			for range 4 {
+				go t.runReverse(ctx, n.c.Port)
+			}
+		} else if cfg.web() {
+			go t.serveWeb(ctx, t.listener, n.c.Port)
+		} else {
+			go t.serve(ctx, t.listener, n.c.Port)
+		}
 	default:
 		if err := save(); err != nil {
 			return err
@@ -206,23 +250,30 @@ func (t *tlsForward) dialData(ctx context.Context, dest string) (net.Conn, error
 }
 
 func (t *tlsForward) dial(ctx context.Context, port uint16) (net.Conn, error) {
-	dialer := tls.Dialer{Config: t.identity, NetDialer: &net.Dialer{Timeout: 6 * time.Second}}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	c, err := dialer.DialContext(ctx, "tcp6", t.address)
+	if t.reverse() {
+		return t.reverseDial(ctx, port)
+	}
+	c, err := t.outbound(ctx)
 	if err != nil {
 		return nil, err
 	}
 	deadline, _ := ctx.Deadline()
 	c.SetWriteDeadline(deadline)
-	var header [2]byte
-	wirebinary.BigEndian.PutUint16(header[:], port)
-	if _, err := c.Write(header[:]); err != nil {
+	if err := writeTarget(c, port); err != nil {
 		c.Close()
 		return nil, err
 	}
 	c.SetWriteDeadline(time.Time{})
 	return c, nil
+}
+
+func writeTarget(c net.Conn, port uint16) error {
+	var header [2]byte
+	wirebinary.BigEndian.PutUint16(header[:], port)
+	_, err := c.Write(header[:])
+	return err
 }
 
 func (t *tlsForward) check(ctx context.Context) (float64, error) {
@@ -237,7 +288,7 @@ func (t *tlsForward) check(ctx context.Context) (float64, error) {
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var reply [1]byte
 	if _, err := io.ReadFull(c, reply[:]); err != nil || reply[0] != 1 {
-		return 0, errors.New("پاسخ معتبر از سرور TLS دریافت نشد.")
+		return 0, errors.New("پاسخ معتبر از سرور مقابل دریافت نشد.")
 	}
 	return float64(time.Since(start).Microseconds()) / 1000, nil
 }
@@ -275,7 +326,31 @@ func (t *tlsForward) serve(ctx context.Context, ln *net.TCPListener, panelPort i
 				defer func() { raw.Close(); <-tcpSlots }()
 				stop := context.AfterFunc(ctx, func() { raw.Close() })
 				defer stop()
-				t.receive(ctx, tls.Server(raw, t.identity), panelPort)
+				raw.SetDeadline(time.Now().Add(8 * time.Second))
+				var c net.Conn = raw
+				if t.ssh() {
+					var e error
+					c, e = t.sshStream(raw, true)
+					if e != nil {
+						return
+					}
+				} else if !t.plain() {
+					s := tls.Server(raw, t.identity)
+					if s.HandshakeContext(ctx) != nil {
+						return
+					}
+					c = s
+				}
+				defer c.Close()
+				if t.authenticate(c, true) != nil {
+					return
+				}
+				if t.reverse() {
+					c.SetDeadline(time.Time{})
+					t.reverseAccept(ctx, c)
+					return
+				}
+				t.receive(ctx, c, panelPort)
 			}()
 		default:
 			raw.Close()
@@ -283,8 +358,12 @@ func (t *tlsForward) serve(ctx context.Context, ln *net.TCPListener, panelPort i
 	}
 }
 
-func (t *tlsForward) receive(ctx context.Context, c *tls.Conn, panelPort int) {
-	c.SetDeadline(time.Now().Add(8 * time.Second))
+func (t *tlsForward) receive(ctx context.Context, c net.Conn, panelPort int) {
+	wait := 8 * time.Second
+	if t.reverse() {
+		wait = 45 * time.Second
+	}
+	c.SetDeadline(time.Now().Add(wait))
 	var header [2]byte
 	if _, err := io.ReadFull(c, header[:]); err != nil {
 		return
@@ -356,7 +435,7 @@ func (n *node) setTLSEnabled(id string, enabled bool) error {
 	defer n.mu.Unlock()
 	t := n.tlsLinks[id]
 	if t == nil || n.c.Role != "iran" {
-		return errors.New("تونل TLS پیدا نشد.")
+		return errors.New("تونل TCP پیدا نشد.")
 	}
 	cfg := t.config
 	cfg.Enabled = enabled
@@ -364,11 +443,12 @@ func (n *node) setTLSEnabled(id string, enabled bool) error {
 }
 
 func (n *node) provisionTLS(s serverRecord, in tunnelInput, session string) (string, error) {
-	if n.c.Role != "iran" || !publicIPv6(s.Host) {
-		return "", errors.New("برای TLS، یک سرور خارج با IPv6 عمومی در پنل ایران انتخاب کنید.")
+	kind := link{Kind: in.Kind}
+	if n.c.Role != "iran" || !(publicIPv6(s.Host) || publicIPv4(s.Host)) || (in.Kind == tlsIPv6 && !publicIPv6(s.Host)) || (in.Kind == tlsIPv4 && !publicIPv4(s.Host)) || (kind.reverse() && !publicIPv4(n.c.IP) && !publicIPv6(n.c.IP)) {
+		return "", errors.New("یک سرور خارج با IP عمومی در پنل ایران انتخاب کنید.")
 	}
 	if in.Protocol != "" && in.Protocol != "tcp" {
-		return "", errors.New("تونل TLS فقط از TCP پشتیبانی می‌کند.")
+		return "", errors.New("این نوع تونل فقط از TCP پشتیبانی می‌کند.")
 	}
 	conn, err := n.serverConnection(s, session, in.Password)
 	if err != nil {
@@ -379,7 +459,11 @@ func (n *node) provisionTLS(s serverRecord, in tunnelInput, session string) (str
 	if err != nil {
 		return "", err
 	}
-	serverCert, serverKey, err := newTunnelCert(net.ParseIP(s.Host), x509.ExtKeyUsageServerAuth)
+	endpoint := s.Host
+	if kind.reverse() {
+		endpoint = n.c.IP
+	}
+	serverCert, serverKey, err := newTunnelCert(net.ParseIP(endpoint), x509.ExtKeyUsageServerAuth)
 	if err != nil {
 		return "", err
 	}
@@ -388,10 +472,20 @@ func (n *node) provisionTLS(s serverRecord, in tunnelInput, session string) (str
 		name = s.Name
 	}
 	id := fmt.Sprintf("%x", random(6))
-	l := link{ID: id, Name: name, Host: s.Host, Port: in.Port, Kind: tlsIPv6, forwardSpec: in.forwardSpec}
+	l := link{ID: id, Name: name, Host: s.Host, Port: in.Port, Kind: in.Kind, forwardSpec: in.forwardSpec}
 	local := tlsLinkConfig{link: l, Enabled: true, Certificate: clientCert, PrivateKey: clientKey, PeerCert: serverCert}
 	remote := tlsLinkConfig{link: l, Enabled: true, Certificate: serverCert, PrivateKey: serverKey, PeerCert: clientCert}
 	remote.forwardSpec = forwardSpec{}
+	if kind.reverse() {
+		local.Certificate, local.PrivateKey, local.PeerCert = serverCert, serverKey, clientCert
+		remote.Certificate, remote.PrivateKey, remote.PeerCert = clientCert, clientKey, serverCert
+		remote.Host = n.c.IP
+		local.Source = n.c.IP
+	}
+	if kind.plain() {
+		local.Secret = random(32)
+		remote.Secret = local.Secret
+	}
 	data, err := json.Marshal(request{Action: "tls-add", TLS: &remote})
 	if err != nil {
 		return "", err
@@ -402,14 +496,30 @@ func (n *node) provisionTLS(s serverRecord, in tunnelInput, session string) (str
 		if message, ok := strings.CutPrefix(out, "ET_ERROR "); ok && message != "invalid request" {
 			return "", errors.New(message)
 		}
-		return "", errors.New("راه‌اندازی TLS روی سرور خارج انجام نشد. نسخهٔ سرویس مقصد را بررسی کنید.")
+		return "", errors.New("راه‌اندازی تونل روی سرور خارج انجام نشد. نسخهٔ سرویس مقصد را بررسی کنید.")
+	}
+	if kind.reverse() {
+		if err = n.addTLS(local); err == nil {
+			n.mu.Lock()
+			t := n.tlsLinks[id]
+			n.mu.Unlock()
+			_, err = t.check(context.Background())
+			if err != nil {
+				n.remove(id)
+			}
+		}
+		if err != nil {
+			runRemote(conn, prefix+" remove "+id, nil)
+			return "", fmt.Errorf("اتصال معکوس برقرار نشد (%w)", err)
+		}
+		return id, nil
 	}
 	t, err := newTLSForward(local, false)
 	if err == nil {
 		_, err = t.check(context.Background())
 	}
 	if err != nil {
-		err = errors.New("اتصال TLS روی IPv6 برقرار نشد. دسترسی به پورت TCP مقصد را بررسی کنید.")
+		err = errors.New("اتصال تونل برقرار نشد. دسترسی به پورت TCP مقصد را بررسی کنید.")
 	} else {
 		err = n.addTLS(local)
 	}

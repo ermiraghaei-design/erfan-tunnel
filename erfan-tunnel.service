@@ -1,5 +1,5 @@
 [Unit]
-Description=Erfan Tunnel • WireGuard manager
+Description=Erfan Tunnel manager
 Wants=network-online.target
 After=network-online.target
 

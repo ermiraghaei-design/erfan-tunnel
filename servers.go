@@ -319,7 +319,7 @@ func (n *node) createTunnel(req tunnelInput, session string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	isTLS := req.Kind == tlsIPv6
+	isTLS := (link{Kind: req.Kind}).stream()
 	local := link{Kind: req.Kind}
 	if local.isLocal() {
 		if n.c.Role != "iran" || !publicIPv4(s.Host) || !publicIPv4(n.c.IP) {

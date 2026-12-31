@@ -345,7 +345,7 @@ func newHandler(n *node) http.Handler {
 			if tlsEnabled {
 				ms, err := t.check(r.Context())
 				if err != nil {
-					fail(w, 400, "پاسخ TLS از سرور مقصد دریافت نشد.")
+					fail(w, 400, "پاسخ تونل از سرور مقصد دریافت نشد.")
 					return
 				}
 				respond(w, 200, map[string]float64{"tlsMs": ms})

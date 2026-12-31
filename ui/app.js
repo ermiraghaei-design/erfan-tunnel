@@ -84,7 +84,8 @@ function size(n) {
   return (i===0? n : n.toFixed(1))+' '+units[i];
 }
 const isSSH = l => l?.kind === 'ssh-ipv6';
-const isTLS = l => l?.kind === 'tls-ipv6';
+const streamKinds={'tcp':'TCP ساده','tls-ipv4':'TLS روی IPv4','tls-ipv6':'TLS روی IPv6','http-connect':'HTTP CONNECT','https-connect':'HTTPS CONNECT',ws:'WebSocket · WS',wss:'WebSocket · WSS','ssh-direct':'SSH مستقیم','ssh-reverse':'SSH معکوس','tls-reverse':'TLS معکوس'};
+const isTLS = l => Object.hasOwn(streamKinds,l?.kind);
 const isTCP = l => isSSH(l) || isTLS(l);
 const localKinds = {ipip:'لوکال IPv4 · IPIP',sit:'لوکال IPv6 روی IPv4 · SIT','ipip-sit':'لوکال IPv6 روی لوکال IPv4 · IPIP + SIT',gre:'لوکال IPv4 · GRE',gre6:'لوکال IPv6 · GRE'};
 const isLocal = l => Object.hasOwn(localKinds,l?.kind);
@@ -115,8 +116,9 @@ function renderLink(l) {
   const localTunnel = isLocal(l);
   const canToggle = tcpTunnel || localTunnel;
   put('name',l.name);
-  put('endpoint',tcpTunnel ? '['+l.host+']:'+l.port : l.host+(localTunnel?'':'  ·  UDP '+l.port)+'  ·  MTU '+l.mtu);
-  put('peerLabel',(localKinds[l.kind] || (sshTunnel?'SSH روی IPv6':tlsTunnel?'TLS روی IPv6':l.kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم'))+' · '+(findServer(l.serverId)?.name || l.host));
+  const serverEndpoint=l.host.includes(':')?'['+l.host+']':l.host;
+  put('endpoint',tcpTunnel ? serverEndpoint+'  ·  TCP '+l.port : l.host+(localTunnel?'':'  ·  UDP '+l.port)+'  ·  MTU '+l.mtu);
+  put('peerLabel',(localKinds[l.kind] || streamKinds[l.kind] || (sshTunnel?'SSH روی IPv6':l.kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم'))+' · '+(findServer(l.serverId)?.name || l.host));
   visible(find('details'),!tcpTunnel);
   visible(find('bottom'),!sshTunnel);
   visible(find('testLimit'),!tlsTunnel);
@@ -141,12 +143,12 @@ function renderLink(l) {
   find('status').classList.toggle('online',ok);
   find('test').disabled=!!running || !!l.issue || canToggle && !l.enabled;
   find('delete').disabled=!!running;
-  put('test span',running===l.id?'در حال سنجش…':tlsTunnel?'تست اتصال TLS':'تست کیفیت');
+  put('test span',running===l.id?'در حال سنجش…':tlsTunnel?'تست اتصال':'تست کیفیت');
   const m=metrics.get(l.id);
   put('issue',l.issue || m?.error || '');
   visible(find('results'),!!m && !m.error);
   if (m && !m.error) {
-    const values=tlsTunnel?[['زمان برقراری اتصال TLS',m.tlsMs.toFixed(1)+' ms']]:
+    const values=tlsTunnel?[['زمان برقراری اتصال',m.tlsMs.toFixed(1)+' ms']]:
       [['تأخیر',m.rtt.toFixed(1)+' ms'],['نوسان تأخیر',m.jitter.toFixed(1)+' ms'],
       ['افت بسته',(m.lost*12.5)+'%'],['دانلود',m.mbps?m.mbps.toFixed(1)+' Mbps':'—']];
     find('results').replaceChildren(...values.map(([label,value])=>{
@@ -387,8 +389,10 @@ function passwordBox(show){
 }
 function destinationChanged() {
   const s=findServer(fields.serverId.value);
-  const tlsOption=fields.kind.querySelector('[value="tls-ipv6"]');
-  tlsOption.disabled=state.role!=='iran' || !s?.host.includes(':');
+  for(const kind of Object.keys(streamKinds)){
+    const option=fields.kind.querySelector('[value="'+kind+'"]');
+    option.disabled=state.role!=='iran' || !s || (kind==='tls-ipv6' && !s.host.includes(':')) || (kind==='tls-ipv4' && s.host.includes(':'));
+  }
   const localOK=state.role==='iran' && !state.ip.includes(':') && s && !s.host.includes(':');
   for(const kind of Object.keys(localKinds))fields.kind.querySelector('[value="'+kind+'"]').disabled=!localOK;
   if(fields.kind.selectedOptions[0]?.disabled)fields.kind.value='wireguard';
@@ -398,12 +402,12 @@ function destinationChanged() {
   suggestPort();
 }
 function suggestPort(){
-  const tls=fields.kind.value==='tls-ipv6';
+  const tls=Object.hasOwn(streamKinds,fields.kind.value);
   const local=Object.hasOwn(localKinds,fields.kind.value);
-  const reverse=fields.kind.value==='wireguard-reverse';
+  const reverse=fields.kind.value.endsWith('-reverse');
   const receiver=reverse?'iran':'abroad';
   $('wireHint').textContent=local?'آدرس داخلی و MTU خودکار تعیین می‌شوند. ترافیک این روش رمزگذاری نمی‌شود.':
-    tls?'پورت TCP تونل باید روی IPv6 سرور خارج از ایران در دسترس باشد.':
+    tls?'پورت TCP تونل باید روی سرور '+(reverse?'ایران':'خارج')+' در دسترس باشد.'+(['tcp','ws','http-connect'].includes(fields.kind.value)?' داده‌ها رمزگذاری نمی‌شوند.':''):
     'پورت UDP تونل را روی سرور '+(reverse?'ایران':'خارج')+' برای IP طرف مقابل باز کنید.';
   $('tunnelPortLabel').textContent=tls?'پورت TCP تونل':'پورت UDP تونل';
   visible($('portLabel'),!local);
@@ -414,10 +418,10 @@ function suggestPort(){
   fields.protocol.disabled=tcp;
   if(tcp && !editing)fields.protocol.value='tcp';
   $('forwardHint').textContent=tcp ?
-    'هر پورت TCP روی IPv4 ایران، از راه IPv6 به همان پورت روی سرور خارج وصل می‌شود. می‌توانید پورت‌ها را با ویرگول جدا کنید.' :
+    'هر پورت TCP روی IPv4 ایران به همان پورت روی سرور خارج وصل می‌شود. می‌توانید پورت‌ها را با ویرگول جدا کنید.' :
     'هر پورت روی همهٔ آدرس‌های ایران به همان پورت در IP داخلی خارج وصل می‌شود. برای غیرفعال کردن فوروارد، فهرست را خالی بگذارید.';
   let port=tls?25183:51820;
-  const used=state.links.filter(l=>l.kind===fields.kind.value &&
+  const used=state.links.filter(l=>(tls?isTLS(l) && l.kind.endsWith('-reverse')===reverse:l.kind===fields.kind.value) &&
     (receiver===state.role || l.serverId===fields.serverId.value));
   while(used.some(l=>l.port===port) && port<65535)port++;
   fields.port.value=port;
