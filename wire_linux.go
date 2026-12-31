@@ -26,6 +26,105 @@ func bindDevice(d *net.Dialer, device string) {
 	}
 }
 
+func (n *node) upLocal(l link, src, dst, parent string) error {
+	name := n.device(l)
+	alias := "erfan-tunnel:" + l.ID
+	attrs := netlink.LinkAttrs{Name: name, MTU: l.MTU, Alias: alias}
+	local, remote := net.ParseIP(src).To4(), net.ParseIP(dst).To4()
+	var index uint32
+	if parent != "" {
+		base, err := netlink.LinkByName(parent)
+		if err != nil {
+			return err
+		}
+		index = uint32(base.Attrs().Index)
+	}
+	var dev netlink.Link
+	switch l.Kind {
+	case ipip:
+		dev = &netlink.Iptun{LinkAttrs: attrs, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPIP}
+	case sit, nestedIP:
+		dev = &netlink.Sittun{LinkAttrs: attrs, Link: index, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1, Proto: unix.IPPROTO_IPV6}
+	case gre, gre6:
+		dev = &netlink.Gretun{LinkAttrs: attrs, Local: local, Remote: remote, Ttl: 64, PMtuDisc: 1}
+	default:
+		return errors.New("unknown IP tunnel")
+	}
+	if err := n.downLocal(l); err != nil {
+		return err
+	}
+	a, _ := l.ips(n.c.Role)
+	suffix, family := "/30", netlink.FAMILY_V4
+	if l.isV6() {
+		suffix, family = "/126", netlink.FAMILY_V6
+	}
+	address, err := netlink.ParseAddr(a + suffix)
+	if err != nil {
+		return err
+	}
+	routes, err := netlink.RouteList(nil, family)
+	if err != nil {
+		return err
+	}
+	for _, r := range routes {
+		if r.Dst != nil {
+			bits, _ := r.Dst.Mask.Size()
+			if bits > 0 && (r.Dst.Contains(address.IP) || address.IPNet.Contains(r.Dst.IP)) {
+				return errors.New("مسیر خصوصی با مسیر دیگری روی سرور تداخل دارد")
+			}
+		}
+	}
+	if err := netlink.LinkAdd(dev); err != nil {
+		return err
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			netlink.LinkDel(dev)
+		}
+	}()
+	if err := netlink.LinkSetAlias(dev, alias); err != nil {
+		return err
+	}
+	if err := netlink.LinkSetUp(dev); err != nil {
+		return err
+	}
+	if l.isV6() {
+		address.Flags = unix.IFA_F_NODAD
+	}
+	if err := netlink.AddrAdd(dev, address); err != nil {
+		return err
+	}
+	ready = true
+	return nil
+}
+
+func (n *node) downLocal(l link) error {
+	dev, err := netlink.LinkByName(n.device(l))
+	if err != nil {
+		var missing netlink.LinkNotFoundError
+		if errors.As(err, &missing) {
+			return nil
+		}
+		return err
+	}
+	if dev.Attrs().Alias != "erfan-tunnel:"+l.ID {
+		return errors.New("refusing to alter an unmanaged interface")
+	}
+	return netlink.LinkDel(dev)
+}
+
+func localStats(st *status, name string) {
+	dev, err := netlink.LinkByName(name)
+	if err != nil || dev.Attrs().Statistics == nil {
+		st.Issue = "رابط محلی در دسترس نیست"
+		st.Connected = false
+		return
+	}
+	st.Received = int64(dev.Attrs().Statistics.RxBytes)
+	st.Sent = int64(dev.Attrs().Statistics.TxBytes)
+}
+
 func down(l storedLink) error {
 	iface, err := netlink.LinkByName(l.dev())
 	if err != nil {

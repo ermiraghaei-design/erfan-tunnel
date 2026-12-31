@@ -116,12 +116,23 @@
    <label>سرور مقابل<select id="destination" name="serverId" required></select></label>
    <label>نام تونل <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً وب‌سایت اصلی"></label>
    <label>نوع تونل<select name="kind" id="kind" required>
+    <optgroup label="شبکهٔ خصوصی روی IPv4">
+     <option value="ipip">لوکال IPv4 · IPIP</option>
+     <option value="sit">لوکال IPv6 روی IPv4 · SIT</option>
+     <option value="ipip-sit">لوکال IPv6 روی لوکال IPv4 · IPIP + SIT</option>
+     <option value="gre">لوکال IPv4 · GRE</option>
+     <option value="gre6">لوکال IPv6 · GRE</option>
+    </optgroup>
+    <optgroup label="WireGuard">
     <option value="wireguard">WireGuard مستقیم · شروع از ایران</option>
     <option value="wireguard-reverse">WireGuard معکوس · شروع از خارج</option>
+    </optgroup>
+    <optgroup label="تونل‌های TCP">
     <option value="tls-ipv6">TLS روی IPv6</option>
+    </optgroup>
    </select></label>
    <div class="two">
-    <label><span id="tunnelPortLabel">پورت UDP تونل</span><input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
+    <label id="portLabel"><span id="tunnelPortLabel">پورت UDP تونل</span><input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
     <label id="mtuLabel">اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
    </div>
    <small id="wireHint"></small>
@@ -175,7 +186,7 @@
    <div class="details">
     <div>IP داخلی این سرور<bdi class="local"></bdi></div>
     <div>IP داخلی مقصد<bdi class="remote"></bdi></div>
-    <div>آخرین دست‌دهی<b class="when"></b></div>
+    <div><span class="whenLabel">آخرین دست‌دهی</span><b class="when"></b></div>
     <div>دریافت و ارسال<bdi class="traffic"></bdi></div>
    </div>
    <div class="results" hidden></div>

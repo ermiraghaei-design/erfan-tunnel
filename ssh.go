@@ -166,7 +166,7 @@ func deploy(ctx context.Context, conn *ssh.Client, c config, asRoot string) erro
 	}
 	installed, _ := runRemote(conn, asRoot+"sh -c 'if test -x "+binary+"; then "+binary+" version; else echo new; fi'", nil)
 	switch installed {
-	case version, legacyPeer:
+	case version, legacyPeer, "v0.4.0":
 		_, err = runRemote(conn, asRoot+binary+" setup-peer "+role, nil)
 	case "new":
 		program, e := artifact(ctx, c, arch)
@@ -199,16 +199,25 @@ func (n *node) provision(l link, conn *ssh.Client, prefix string) (string, error
 	remote := l
 	remote.Host = n.c.IP
 	remote.PeerKey = priv.PublicKey().String()
+	if l.isLocal() {
+		remote.Source = l.Host
+		remote.PeerKey = ""
+		remote.forwardSpec = forwardSpec{}
+	}
 	data, _ := json.Marshal(request{Action: "add", Link: remote})
 	key, err := runRemote(conn, prefix+binary+" enroll", bytes.NewReader(data))
 	if err != nil {
 		if strings.HasPrefix(key, "ET_ERROR ") {
 			return "", errors.New(strings.TrimPrefix(key, "ET_ERROR "))
 		}
-		return "", fmt.Errorf("تنظیم سمت مقابل انجام نشد. پورت UDP و پشتیبانی WireGuard را بررسی کنید. شناسه برای بررسی مقصد %s", l.ID)
+		return "", fmt.Errorf("تنظیم سمت مقابل انجام نشد. نسخهٔ برنامه و پشتیبانی از نوع تونل را بررسی کنید. شناسه برای بررسی مقصد %s", l.ID)
 	}
 	l.PeerKey = key
-	if err = n.add(storedLink{l, priv.String()}); err != nil {
+	local := storedLink{l, priv.String()}
+	if l.isLocal() {
+		local.PrivateKey = ""
+	}
+	if err = n.add(local); err != nil {
 		if _, e := runRemote(conn, prefix+binary+" remove "+l.ID, nil); e != nil {
 			return "", fmt.Errorf("%w — شناسه برای پاک‌سازی سمت مقابل %s", err, l.ID)
 		}

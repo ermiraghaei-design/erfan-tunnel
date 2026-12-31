@@ -166,7 +166,7 @@ func (path forwardingPath) bind(key socketKey) (*forwarder, error) {
 		f.dialTCP = path.dialTCP
 		if f.dialTCP == nil {
 			f.dialTCP = func(ctx context.Context, dest string) (net.Conn, error) {
-				return f.dialer.DialContext(ctx, "tcp4", dest)
+				return f.dialer.DialContext(ctx, "tcp", dest)
 			}
 		}
 	} else {
@@ -258,7 +258,7 @@ func (f *forwarder) serveUDP() {
 			default:
 				continue
 			}
-			peer, err = f.dialer.DialContext(f.ctx, "udp4", f.dest)
+			peer, err = f.dialer.DialContext(f.ctx, "udp", f.dest)
 			if err != nil {
 				<-udpSlots
 				continue

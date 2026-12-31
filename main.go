@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.4.0"
+	version       = "v0.5.0"
 	legacyPeer    = "v0.3.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"

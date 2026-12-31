@@ -26,14 +26,16 @@ var validID = regexp.MustCompile("^[0-9a-f]{12}$")
 
 type link struct {
 	forwardSpec
-	Kind    string `json:"kind,omitempty"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Host    string `json:"host"`
-	Port    int    `json:"port"`
-	MTU     int    `json:"mtu"`
-	Slot    int    `json:"slot"`
-	PeerKey string `json:"peerKey"`
+	Kind     string `json:"kind,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Host     string `json:"host"`
+	Source   string `json:"source,omitempty"`
+	Port     int    `json:"port"`
+	MTU      int    `json:"mtu"`
+	Slot     int    `json:"slot"`
+	PeerKey  string `json:"peerKey"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 type storedLink struct {
 	link
@@ -44,6 +46,7 @@ type request struct {
 	Link       link
 	TLS        *tlsLinkConfig      `json:",omitempty"`
 	Credential *sshCredentialInput `json:",omitempty"`
+	Tunnel     *tunnelInput        `json:",omitempty"`
 }
 type response struct {
 	PublicKey string
@@ -61,6 +64,7 @@ type status struct {
 	ForwardIssue string `json:"forwardIssue,omitempty"`
 	Enabled      bool   `json:"enabled,omitempty"`
 	Connected    bool   `json:"connected,omitempty"`
+	Underlay     string `json:"underlay,omitempty"`
 }
 type node struct {
 	c             config
@@ -94,6 +98,15 @@ func (l link) ips(role string) (string, string) {
 	base := l.Slot * 4
 	a := fmt.Sprintf("10.203.%d.%d", base/256, base%256+1)
 	b := fmt.Sprintf("10.203.%d.%d", base/256, base%256+2)
+	if l.isLocal() {
+		if l.isV6() {
+			a = fmt.Sprintf("fd75:3894:6a83:%x::1", l.Slot+1)
+			b = fmt.Sprintf("fd75:3894:6a83:%x::2", l.Slot+1)
+		} else {
+			a = fmt.Sprintf("10.249.%d.%d", base/256, base%256+1)
+			b = fmt.Sprintf("10.249.%d.%d", base/256, base%256+2)
+		}
+	}
 	if role == "iran" {
 		return a, b
 	}
@@ -108,6 +121,10 @@ func (l link) initiates(role string) bool {
 }
 
 func (l link) valid() bool {
+	if l.isLocal() {
+		return validID.MatchString(l.ID) && publicIPv4(l.Source) && publicIPv4(l.Host) && len(l.Name) <= 128 &&
+			l.Port == 0 && l.MTU >= 1280 && l.MTU <= l.maxMTU() && l.Slot >= 0 && l.Slot < 16384 && l.PeerKey == ""
+	}
 	if l.Kind != "" && l.Kind != directWG && l.Kind != reverseWG {
 		return false
 	}
@@ -119,25 +136,40 @@ func (n *node) conflict(l link) bool {
 		return true
 	}
 	for _, other := range n.links {
+		if l.ID == other.ID || l.Slot == other.Slot {
+			return true
+		}
+		if l.isLocal() || other.isLocal() {
+			if l.Kind == other.Kind && serverID(l.Host) == serverID(other.Host) {
+				return true
+			}
+			continue
+		}
 		sameListener := !l.initiates(n.c.Role) && !other.initiates(n.c.Role)
 		samePeerListener := l.initiates(n.c.Role) && other.initiates(n.c.Role) && serverID(l.Host) == serverID(other.Host)
-		if l.ID == other.ID || l.Slot == other.Slot || ((sameListener || samePeerListener) && other.Port == l.Port) {
+		if (sameListener || samePeerListener) && other.Port == l.Port {
 			return true
 		}
 	}
 	return false
 }
 func (n *node) activate(s storedLink) error {
-	if err := up(s, n.c.Role); err != nil {
+	if s.Disabled {
+		return nil
+	}
+	if err := n.upLink(s); err != nil {
 		return err
 	}
 	a, b := s.ips(n.c.Role)
 	p, err := startProbe(a, b)
 	if err != nil {
-		down(s)
+		n.downLink(s)
 		return err
 	}
 	n.probes[s.ID] = p
+	if s.isLocal() {
+		p.monitor(a, b)
+	}
 	return nil
 }
 
@@ -153,9 +185,9 @@ func (n *node) applyForwards(s storedLink, persist bool) error {
 		}
 		return nil
 	}
-	if n.c.Role == "iran" {
+	if n.c.Role == "iran" && !s.Disabled {
 		local, remote := s.ips("iran")
-		path := forwardingPath{local: local, remote: remote, device: s.dev()}
+		path := forwardingPath{local: local, remote: remote, device: n.device(s.link)}
 		group, err := n.forwards[s.ID].replace(path, keys, save)
 		if err != nil {
 			return err
@@ -176,7 +208,7 @@ func (n *node) updatePorts(id, expectedPeer string, spec forwardSpec) error {
 	if !ok || expectedPeer != s.PeerKey {
 		return errors.New("مشخصات تونل مطابقت ندارد.")
 	}
-	if n.probes[id] == nil && spec.Ports != "" {
+	if n.probes[id] == nil && !s.Disabled && spec.Ports != "" {
 		return errors.New("رابط تونل فعال نیست.")
 	}
 	s.forwardSpec = spec
@@ -189,12 +221,10 @@ func (n *node) add(s storedLink) error {
 		return errors.New("آدرس داخلی یا پورت تونل تکراری است. پورت دیگری را امتحان کنید.")
 	}
 	if err := n.activate(s); err != nil {
-		return fmt.Errorf("راه‌اندازی WireGuard انجام نشد (%w)", err)
+		return fmt.Errorf("راه‌اندازی رابط تونل انجام نشد (%w)", err)
 	}
 	if err := n.applyForwards(s, true); err != nil {
-		n.probes[s.ID].close()
-		delete(n.probes, s.ID)
-		down(s)
+		n.deactivate(s)
 		return err
 	}
 	return nil
@@ -239,16 +269,10 @@ func (n *node) remove(id string) error {
 	if !ok {
 		return errors.New("تونل پیدا نشد")
 	}
-	if err := down(s); err != nil {
+	if err := n.deactivate(s); err != nil {
 		return err
 	}
-	n.forwards[id].close()
-	delete(n.forwards, id)
 	delete(n.forwardIssues, id)
-	if p := n.probes[id]; p != nil {
-		p.close()
-		delete(n.probes, id)
-	}
 	if err := os.Remove(n.file(s.ID)); err != nil {
 		return err
 	}
@@ -266,7 +290,17 @@ func (n *node) snapshot() []status {
 		if st.Kind == "" {
 			st.Kind = directWG
 		}
-		if st.Issue == "" {
+		if s.isLocal() {
+			st.Enabled = !s.Disabled
+			if p := n.probes[s.ID]; p != nil {
+				st.Handshake = p.last.Load()
+				st.Connected = time.Now().Unix()-st.Handshake < 40
+				localStats(&st, n.device(s.link))
+			}
+			if s.Kind == nestedIP {
+				st.Underlay, _ = n.underlay(s.link).ips(n.c.Role)
+			}
+		} else if st.Issue == "" {
 			stats(&st)
 		}
 		result = append(result, st)
@@ -300,6 +334,12 @@ func (n *node) accept(req request) response {
 		}
 		return response{}
 	case "add":
+		if req.Link.isLocal() {
+			if err := n.add(storedLink{link: req.Link}); err != nil {
+				return response{Error: err.Error()}
+			}
+			return response{}
+		}
 		priv, err := wgtypes.GeneratePrivateKey()
 		if err != nil {
 			return response{Error: "key generation failed"}
@@ -316,6 +356,21 @@ func (n *node) accept(req request) response {
 			return response{Error: err.Error()}
 		}
 		return response{}
+	case "create":
+		if n.c.Port == 0 || req.Tunnel == nil {
+			return response{Error: "panel required"}
+		}
+		select {
+		case n.pending <- struct{}{}:
+			defer func() { <-n.pending }()
+		default:
+			return response{Error: "panel busy"}
+		}
+		id, err := n.createTunnel(*req.Tunnel, "")
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		return response{PublicKey: id}
 	case "ssh-remember", "ssh-check":
 		if n.c.Port == 0 || req.Credential == nil {
 			return response{Error: "panel required"}
@@ -395,13 +450,10 @@ func (n *node) stopLinks() {
 		n.dropLogin(id)
 	}
 	for id, s := range n.links {
-		n.forwards[id].close()
-		if p := n.probes[id]; p != nil {
-			p.close()
-		}
-		if err := down(s); err != nil {
+		if err := n.deactivate(s); err != nil {
 			log.Print(err)
 		}
+		delete(n.links, id)
 	}
 }
 func serve(c config) error {
@@ -470,6 +522,16 @@ func (n *node) plan(in target) (link, error) {
 		name = in.Host
 	}
 	l := link{ID: hex.EncodeToString(random(6)), Name: name, Host: in.Host, Port: in.Port, MTU: in.MTU, Kind: in.Kind, forwardSpec: in.forwardSpec}
+	if l.isLocal() {
+		l.Source = n.c.IP
+	}
+	if l.Kind == ipip {
+		l.Slot = n.underlay(l).Slot
+		if n.conflict(l) {
+			return link{}, errors.New("این مسیر IPv4 از قبل ثبت شده یا شبکهٔ داخلی آن اشغال است.")
+		}
+		return l, nil
+	}
 	for range 64 {
 		seed := random(2)
 		l.Slot = (int(seed[0])*256 + int(seed[1])) % 16384

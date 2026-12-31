@@ -304,7 +304,7 @@ func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.
 		}
 	}
 	current, err := runRemote(conn, s.prefix()+binary+" version", nil)
-	if err != nil || current != version && current != legacyPeer {
+	if err != nil || current != version && current != legacyPeer && current != "v0.4.0" {
 		conn.Close()
 		if pending != nil && err != nil {
 			return nil, needLogin
@@ -320,7 +320,15 @@ func (n *node) createTunnel(req tunnelInput, session string) (string, error) {
 		return "", err
 	}
 	isTLS := req.Kind == tlsIPv6
-	if (req.Kind != directWG && req.Kind != reverseWG && !isTLS) || req.Port < 1024 || req.Port > 65535 ||
+	local := link{Kind: req.Kind}
+	if local.isLocal() {
+		if n.c.Role != "iran" || !publicIPv4(s.Host) || !publicIPv4(n.c.IP) {
+			return "", errors.New("برای این روش، پنل ایران و سرور خارج هر دو باید IPv4 عمومی داشته باشند.")
+		}
+		req.Port = 0
+		req.MTU = local.maxMTU()
+	}
+	if (req.Kind != directWG && req.Kind != reverseWG && !isTLS && !local.isLocal()) || (!local.isLocal() && (req.Port < 1024 || req.Port > 65535)) ||
 		(!isTLS && (req.MTU < 1280 || req.MTU > 1420)) || len(req.Name) > 128 {
 		return "", errors.New("نوع تونل، نام، پورت UDP یا MTU معتبر نیست.")
 	}

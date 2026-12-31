@@ -176,7 +176,7 @@ func newHandler(n *node) http.Handler {
 			respond(w, 200, struct{}{})
 		case "state":
 			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "servers": n.catalog(session), "links": n.snapshot()})
-		case "ports", "ssh-forward-enabled", "tls-forward-enabled", "fingerprint", "server-save", "server-remove", "ssh-remember", "ssh-forget", "tunnels":
+		case "ports", "ssh-forward-enabled", "tls-forward-enabled", "local-enabled", "fingerprint", "server-save", "server-remove", "ssh-remember", "ssh-forget", "tunnels":
 			select {
 			case n.pending <- struct{}{}:
 				defer func() { <-n.pending }()
@@ -228,7 +228,7 @@ func newHandler(n *node) http.Handler {
 					return
 				}
 				respond(w, 200, struct{}{})
-			case "tls-forward-enabled":
+			case "tls-forward-enabled", "local-enabled":
 				var body struct {
 					ID      string
 					Enabled *bool
@@ -240,7 +240,11 @@ func newHandler(n *node) http.Handler {
 					fail(w, 400, "شناسه یا وضعیت تونل TLS معتبر نیست.")
 					return
 				}
-				if err := n.setTLSEnabled(body.ID, *body.Enabled); err != nil {
+				change := n.setTLSEnabled
+				if op == "local-enabled" {
+					change = n.setLocalEnabled
+				}
+				if err := change(body.ID, *body.Enabled); err != nil {
 					mutationError(err)
 					return
 				}

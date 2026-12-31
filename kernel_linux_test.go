@@ -190,3 +190,52 @@ func TestKernelPair(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalPair(t *testing.T) {
+	if os.Getenv("ERFAN_NETNS_TEST") != "yes" {
+		t.Skip("requires scripts/smoke.sh")
+	}
+	n := newNode(config{Role: "iran", IP: "192.0.2.1", Port: 14563})
+	n.dir = t.TempDir()
+	defer n.stopLinks()
+	for i, kind := range []string{ipip, nestedIP, sit, gre, gre6} {
+		l := link{ID: fmt.Sprintf("%012x", i+1), Host: "192.0.2.2", Kind: kind, Slot: i + 100}
+		l.MTU = l.maxMTU()
+		l.Source = n.c.IP
+		if kind == ipip {
+			l.Slot = n.underlay(l).Slot
+		}
+		remote := l
+		remote.Host = "192.0.2.1"
+		remote.Source = "192.0.2.2"
+		data, _ := json.Marshal(request{Action: "add", Link: remote})
+		if _, err := control(data); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		defer func() {
+			data, _ := json.Marshal(request{Action: "remove", Link: link{ID: l.ID}})
+			if _, err := control(data); err != nil {
+				t.Error(err)
+			}
+		}()
+		if err := n.add(storedLink{link: l}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		a, b := l.ips("iran")
+		if _, err := measure(a, b); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if err := n.setLocalEnabled(l.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.setLocalEnabled(l.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.setLocalEnabled("000000000001", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := measure(n.links["000000000002"].ips("iran")); err != nil {
+		t.Fatal("shared IPIP must survive IPv4 disable", err)
+	}
+}

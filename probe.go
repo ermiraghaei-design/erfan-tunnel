@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,8 +15,10 @@ const probePort = "39475"
 const testSize = 8 << 20
 
 type probe struct {
-	udp *net.UDPConn
-	tcp net.Listener
+	udp  *net.UDPConn
+	tcp  net.Listener
+	done chan struct{}
+	last atomic.Int64
 }
 type measurement struct {
 	RTT    float64 `json:"rtt"`
@@ -24,20 +27,46 @@ type measurement struct {
 	Mbps   float64 `json:"mbps"`
 }
 
-func (p *probe) close() { p.udp.Close(); p.tcp.Close() }
+func (p *probe) close() { close(p.done); p.udp.Close(); p.tcp.Close() }
+func (p *probe) monitor(local, remote string) {
+	go func() {
+		ticker := time.NewTicker(12 * time.Second)
+		defer ticker.Stop()
+		for {
+			dialer := net.Dialer{LocalAddr: &net.UDPAddr{IP: net.ParseIP(local)}, Timeout: time.Second}
+			c, err := dialer.Dial("udp", net.JoinHostPort(remote, probePort))
+			if err == nil {
+				buf := random(24)
+				c.SetDeadline(time.Now().Add(2 * time.Second))
+				if _, err = c.Write(buf); err == nil {
+					reply := make([]byte, 24)
+					if count, err := c.Read(reply); err == nil && count == len(buf) && bytes.Equal(buf, reply) {
+						p.last.Store(time.Now().Unix())
+					}
+				}
+				c.Close()
+			}
+			select {
+			case <-p.done:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
 func startProbe(local, remote string) (*probe, error) {
 	addr := net.JoinHostPort(local, probePort)
-	u, _ := net.ResolveUDPAddr("udp4", addr)
-	udp, err := net.ListenUDP("udp4", u)
+	u, _ := net.ResolveUDPAddr("udp", addr)
+	udp, err := net.ListenUDP("udp", u)
 	if err != nil {
 		return nil, err
 	}
-	tcp, err := net.Listen("tcp4", addr)
+	tcp, err := net.Listen("tcp", addr)
 	if err != nil {
 		udp.Close()
 		return nil, err
 	}
-	p := &probe{udp, tcp}
+	p := &probe{udp: udp, tcp: tcp, done: make(chan struct{})}
 	go func() {
 		b := make([]byte, 64)
 		for {
@@ -78,7 +107,7 @@ func measure(local, remote string) (measurement, error) {
 	ip := net.ParseIP(local)
 	addr := net.JoinHostPort(remote, probePort)
 	dial := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.UDPAddr{IP: ip}}
-	c, err := dial.Dial("udp4", addr)
+	c, err := dial.Dial("udp", addr)
 	if err != nil {
 		return m, err
 	}
@@ -122,7 +151,7 @@ func measure(local, remote string) (measurement, error) {
 		m.Jitter /= float64(count - 1)
 	}
 	dial.LocalAddr = &net.TCPAddr{IP: ip}
-	tcp, err := dial.Dial("tcp4", addr)
+	tcp, err := dial.Dial("tcp", addr)
 	if err == nil {
 		defer tcp.Close()
 		start := time.Now()
