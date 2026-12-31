@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.1.0"
+	version       = "v0.2.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"
 	configFile    = state + "/config.json"
@@ -366,6 +366,9 @@ func execute(args []string) error {
 			}
 			reply, err := control(payload)
 			if err != nil {
+				if args[0] == "enroll" {
+					fmt.Println("ET_ERROR " + err.Error())
+				}
 				return err
 			}
 			fmt.Println(reply)

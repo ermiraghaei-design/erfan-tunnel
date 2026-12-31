@@ -96,6 +96,17 @@ code{display:block;background:var(--bg);border:1px solid var(--line);padding:12p
 .results bdi{color:var(--mint)}
 .bottom{border-top:1px solid var(--line);padding-top:17px;margin-top:18px}
 .bottom .actions{gap:16px}
+.forwardForm{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.forwardForm label,.forwardForm .bar small{margin:0}
+.forwardForm textarea,.forwardForm select{display:block;border:1px solid #304055;color:var(--ink);border-radius:10px;background:#0a1320;padding:9px 12px}
+.forwardForm textarea{font:15px/1.65 monospace;width:100%;margin:7px 0;resize:vertical;overflow-wrap:anywhere;word-break:break-all}
+.forwardForm select{font-size:14px}
+.forwardForm textarea:focus,.forwardForm select:focus{outline:2px solid var(--mint)}
+#preset{color:var(--mint);padding:5px 0;font-size:12px}
+.forwardRow{border-top:1px solid var(--line);padding-top:16px;gap:16px}
+.forwardRow>div{min-width:0}
+.portList{direction:ltr;text-align:right;display:block;font-size:14px;color:var(--mint);overflow-wrap:anywhere}
+.editPorts{flex-shrink:0;font-size:13px}
 @media(max-width:650px){
  .wrap{width:92%}header .bar{height:68px}.brand{font-size:18px;gap:8px}.brand img{width:30px}
  .title{margin:26px 0 20px;align-items:flex-start;flex-wrap:wrap}

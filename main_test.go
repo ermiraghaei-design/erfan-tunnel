@@ -29,7 +29,8 @@ func TestPanel(t *testing.T) {
 	if err != nil || pair.Leaf.VerifyHostname(c.IP) != nil {
 		t.Fatal("invalid TLS certificate")
 	}
-	h := newHandler(newNode(c))
+	n := newNode(c)
+	h := newHandler(n)
 	post := func(op string, body any, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
 		data, _ := json.Marshal(body)
 		r := httptest.NewRequest("POST", "https://example.test/api/"+op, bytes.NewReader(data))
@@ -63,6 +64,24 @@ func TestPanel(t *testing.T) {
 	resp := post("state", nil, cookie, "")
 	if resp.Code != 200 || !strings.Contains(resp.Body.String(), "14563") || strings.Contains(resp.Body.String(), "Hash") {
 		t.Fatal("invalid state")
+	}
+	id := "012345abcdef"
+	if post("ports", map[string]any{"id": id, "ports": "80"}, nil, "").Code != 401 {
+		t.Fatal("expected authentication")
+	}
+	for _, body := range []map[string]any{
+		{"id": id, "ports": "14563,80", "protocol": "tcp"},
+		{"id": id, "ports": "80", "protocol": "x"},
+		{"id": id},
+	} {
+		w := post("ports", body, cookie, "")
+		if w.Code != 400 || strings.Contains(w.Body.String(), "پیدا نشد") {
+			t.Fatalf("invalid port request: %s", w.Body.String())
+		}
+	}
+	w = post("ports", map[string]any{"id": id, "ports": examplePorts, "protocol": "both"}, cookie, "")
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "پیدا نشد") {
+		t.Fatalf("could not decode port request: %s", w.Body.String())
 	}
 	if post("logout", nil, cookie, "").Code != 200 || post("state", nil, cookie, "").Code != 401 {
 		t.Fatal("logout failed")

@@ -25,6 +25,7 @@ import (
 var validID = regexp.MustCompile("^[0-9a-f]{12}$")
 
 type link struct {
+	forwardSpec
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Host    string `json:"host"`
@@ -47,25 +48,32 @@ type response struct {
 }
 type status struct {
 	link
-	Local     string `json:"local"`
-	Remote    string `json:"remote"`
-	Handshake int64  `json:"handshake"`
-	Received  int64  `json:"received"`
-	Sent      int64  `json:"sent"`
-	Issue     string `json:"issue,omitempty"`
+	Local        string `json:"local"`
+	Remote       string `json:"remote"`
+	Handshake    int64  `json:"handshake"`
+	Received     int64  `json:"received"`
+	Sent         int64  `json:"sent"`
+	Issue        string `json:"issue,omitempty"`
+	ForwardIssue string `json:"forwardIssue,omitempty"`
 }
 type node struct {
-	c         config
-	mu        sync.Mutex
-	links     map[string]storedLink
-	probes    map[string]*probe
-	issues    map[string]string
-	pending   chan struct{}
-	measuring chan struct{}
+	c             config
+	mu            sync.Mutex
+	links         map[string]storedLink
+	probes        map[string]*probe
+	issues        map[string]string
+	forwards      map[string]forwards
+	forwardIssues map[string]string
+	pending       chan struct{}
+	measuring     chan struct{}
 }
 
 func newNode(c config) *node {
-	return &node{c: c, links: make(map[string]storedLink), probes: make(map[string]*probe), issues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1)}
+	return &node{
+		c: c, links: make(map[string]storedLink), probes: make(map[string]*probe),
+		issues: make(map[string]string), forwards: make(map[string]forwards),
+		forwardIssues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1),
+	}
 }
 func (l link) dev() string  { return "et" + l.ID }
 func (l link) file() string { return filepath.Join(state, l.ID+".link") }
@@ -103,6 +111,48 @@ func (n *node) activate(s storedLink) error {
 	n.probes[s.ID] = p
 	return nil
 }
+
+// Caller holds n.mu or is restoring links before the service starts.
+func (n *node) applyForwards(s storedLink, persist bool) error {
+	keys, err := s.parse(n.c.Port)
+	if err != nil {
+		return err
+	}
+	save := func() error {
+		if persist {
+			return writeJSON(s.file(), s)
+		}
+		return nil
+	}
+	if n.c.Role == "iran" {
+		local, remote := s.ips("iran")
+		path := forwardingPath{local: local, remote: remote, device: s.dev()}
+		group, err := n.forwards[s.ID].replace(path, keys, save)
+		if err != nil {
+			return err
+		}
+		n.forwards[s.ID] = group
+	} else if err := save(); err != nil {
+		return err
+	}
+	n.links[s.ID] = s
+	delete(n.forwardIssues, s.ID)
+	return nil
+}
+
+func (n *node) updatePorts(id, expectedPeer string, spec forwardSpec) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	s, ok := n.links[id]
+	if !ok || expectedPeer != s.PeerKey {
+		return errors.New("مشخصات تونل مطابقت ندارد.")
+	}
+	if n.probes[id] == nil && spec.Ports != "" {
+		return errors.New("رابط تونل فعال نیست.")
+	}
+	s.forwardSpec = spec
+	return n.applyForwards(s, true)
+}
 func (n *node) add(s storedLink) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -112,13 +162,12 @@ func (n *node) add(s storedLink) error {
 	if err := n.activate(s); err != nil {
 		return fmt.Errorf("راه‌اندازی WireGuard انجام نشد (%w)", err)
 	}
-	if err := writeJSON(s.file(), s); err != nil {
+	if err := n.applyForwards(s, true); err != nil {
 		n.probes[s.ID].close()
 		delete(n.probes, s.ID)
 		down(s)
 		return err
 	}
-	n.links[s.ID] = s
 	return nil
 }
 func (n *node) restore() error {
@@ -136,6 +185,9 @@ func (n *node) restore() error {
 		if err := n.activate(s); err != nil {
 			n.issues[s.ID] = err.Error()
 			log.Printf("Link %s: %v", s.ID, err)
+		} else if err := n.applyForwards(s, false); err != nil {
+			n.forwardIssues[s.ID] = err.Error()
+			log.Printf("Port forwarding %s: %v", s.ID, err)
 		}
 	}
 	return nil
@@ -150,6 +202,9 @@ func (n *node) remove(id string) error {
 	if err := down(s); err != nil {
 		return err
 	}
+	n.forwards[id].close()
+	delete(n.forwards, id)
+	delete(n.forwardIssues, id)
 	if p := n.probes[id]; p != nil {
 		p.close()
 		delete(n.probes, id)
@@ -167,7 +222,7 @@ func (n *node) snapshot() []status {
 	result := make([]status, 0, len(n.links))
 	for _, s := range n.links {
 		a, b := s.ips(n.c.Role)
-		st := status{link: s.link, Local: a, Remote: b, Issue: n.issues[s.ID]}
+		st := status{link: s.link, Local: a, Remote: b, Issue: n.issues[s.ID], ForwardIssue: n.forwardIssues[s.ID]}
 		if st.Issue == "" {
 			stats(&st)
 		}
@@ -179,6 +234,14 @@ func (n *node) snapshot() []status {
 func (n *node) accept(req request) response {
 	switch req.Action {
 	case "":
+		return response{}
+	case "ports":
+		if n.c.Role != "iran" {
+			return response{Error: "برای فوروارد باید به سرور ایران وصل شوید."}
+		}
+		if err := n.updatePorts(req.Link.ID, req.Link.PeerKey, req.Link.forwardSpec); err != nil {
+			return response{Error: err.Error()}
+		}
 		return response{}
 	case "remove":
 		if err := n.remove(req.Link.ID); err != nil {
@@ -241,6 +304,7 @@ func serve(c config) error {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		for id, s := range n.links {
+			n.forwards[id].close()
 			if p := n.probes[id]; p != nil {
 				p.close()
 			}
@@ -300,7 +364,7 @@ func (n *node) plan(in target) (link, error) {
 	if name == "" {
 		name = in.Host
 	}
-	l := link{ID: hex.EncodeToString(random(6)), Name: name, Host: in.Host, Port: in.Port, MTU: in.MTU}
+	l := link{ID: hex.EncodeToString(random(6)), Name: name, Host: in.Host, Port: in.Port, MTU: in.MTU, forwardSpec: in.forwardSpec}
 	for range 64 {
 		seed := random(2)
 		l.Slot = (int(seed[0])*256 + int(seed[1])) % 16384

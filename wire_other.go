@@ -2,7 +2,12 @@
 
 package main
 
-import "errors"
+import (
+	"errors"
+	"net"
+)
+
+func bindDevice(*net.Dialer, string) {}
 
 func up(storedLink, string) error { return errors.New("Linux required") }
 func down(storedLink) error       { return errors.New("Linux required") }

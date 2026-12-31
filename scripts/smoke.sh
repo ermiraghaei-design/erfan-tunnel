@@ -6,6 +6,7 @@ go test -c -o dist/check .
 sudo python3 scripts/panel_smoke.py
 sudo ./dist/erfan-tunnel-linux-amd64 setup-peer abroad
 sudo ip netns add et-test
+sudo ip netns attach et-abroad "$$"
 sudo ip link add et-host type veth peer name et-peer netns et-test
 sudo ip addr add 192.0.2.1/30 dev et-host
 sudo ip -6 addr add 2001:db8::1/64 dev et-host nodad

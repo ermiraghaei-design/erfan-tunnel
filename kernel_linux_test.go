@@ -1,14 +1,74 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
+
+func TestPrivateEcho(t *testing.T) {
+	if os.Getenv("ERFAN_ECHO_TEST") != "yes" {
+		t.Skip("CI private network only")
+	}
+	_, host := (link{Slot: 42}).ips("iran")
+	for _, port := range strings.Split(examplePorts, ",") {
+		startEcho(t, host, port)
+	}
+	fmt.Println("ready")
+	io.Copy(io.Discard, os.Stdin)
+}
+
+func checkBatchOverWireGuard(t *testing.T, s storedLink) {
+	t.Helper()
+	// Spawn the destination services in the opposite namespace on the tunnel IP only.
+	cmd := exec.Command("ip", "netns", "exec", "et-abroad", os.Args[0], "-test.run=^TestPrivateEcho$")
+	cmd.Env = append(os.Environ(), "ERFAN_ECHO_TEST=yes")
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		in.Close()
+		io.Copy(io.Discard, out)
+		if e := cmd.Wait(); e != nil {
+			t.Error(e)
+		}
+	}()
+	reader := bufio.NewScanner(out)
+	if !reader.Scan() || reader.Text() != "ready" {
+		t.Log(reader.Text())
+		for reader.Scan() {
+			t.Log(reader.Text())
+		}
+		t.Fatal("echo services failed to start")
+	}
+	n := newNode(config{Role: "iran", Port: 14563})
+	s.forwardSpec = forwardSpec{Ports: examplePorts, Protocol: "both"}
+	if err = n.applyForwards(s, false); err != nil {
+		t.Fatal(err)
+	}
+	defer n.forwards[s.ID].close()
+	for _, port := range strings.Split(examplePorts, ",") {
+		checkRelays(t, "127.0.0.1", port)
+	}
+	t.Log("All 14 TCP and UDP ports passed across WireGuard")
+}
 
 // Run only in the isolated CI namespace. The other end runs the installed unit.
 func TestKernelPair(t *testing.T) {
@@ -56,6 +116,7 @@ func TestKernelPair(t *testing.T) {
 					t.Fatal(st)
 				}
 				t.Log("WireGuard handshake, UDP echo and TCP transfer passed")
+				checkBatchOverWireGuard(t, s)
 			}
 			check()
 			if err := exec.Command("systemctl", "restart", unit).Run(); err != nil {

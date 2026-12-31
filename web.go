@@ -165,6 +165,32 @@ func newHandler(n *node) http.Handler {
 			respond(w, 200, struct{}{})
 		case "state":
 			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "links": n.snapshot()})
+		case "ports":
+			var body struct {
+				ID    string
+				Ports *string `json:"ports"`
+				target
+			}
+			if !decode(w, r, &body) {
+				return
+			}
+			if body.Ports == nil || !validID.MatchString(body.ID) {
+				fail(w, 400, "شناسه یا فهرست پورت‌ها معتبر نیست.")
+				return
+			}
+			body.target.Ports = *body.Ports
+			select {
+			case n.pending <- struct{}{}:
+				defer func() { <-n.pending }()
+			default:
+				fail(w, 409, "درخواست دیگری در جریان است.")
+				return
+			}
+			if err := n.editPorts(body.ID, body.target); err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			respond(w, 200, struct{}{})
 		case "fingerprint", "add":
 			var in target
 			if !decode(w, r, &in) {

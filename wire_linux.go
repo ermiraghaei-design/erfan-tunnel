@@ -4,12 +4,27 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"syscall"
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
+
+// Never fall back to an ordinary route if this tunnel goes away.
+func bindDevice(d *net.Dialer, device string) {
+	d.Control = func(_, _ string, c syscall.RawConn) error {
+		var inner error
+		if err := c.Control(func(fd uintptr) {
+			inner = unix.BindToDevice(int(fd), device)
+		}); err != nil {
+			return err
+		}
+		return inner
+	}
+}
 
 func down(l storedLink) error {
 	iface, err := netlink.LinkByName(l.dev())

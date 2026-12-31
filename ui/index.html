@@ -64,18 +64,30 @@
  <form id="add">
   <div class="bar"><h2 id="addTitle"></h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
   <fieldset id="address">
-   <p>برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.</p>
-   <label>نام سرور <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً فرانکفورت"></label>
-   <label>آدرس عمومی IPv4 یا IPv6<input name="host" dir="ltr" placeholder="203.0.113.10" required autocomplete="off"></label>
-   <div class="two">
+   <p id="sshHint">برای نصب خودکار، سرور باید دسترسی root یا sudo بدون رمز داشته باشد.</p>
+   <div id="newTarget">
+    <label>نام سرور <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً فرانکفورت"></label>
+    <label>آدرس عمومی IPv4 یا IPv6<input name="host" dir="ltr" placeholder="203.0.113.10" required autocomplete="off"></label>
+   </div>
+   <div class="two" id="sshFields">
     <label>نام کاربری SSH<input name="user" dir="ltr" required value="root" autocomplete="off"></label>
     <label>پورت SSH<input name="sshPort" dir="ltr" type="number" value="22" min="1" max="65535" required></label>
    </div>
-   <div class="two">
+   <div class="two" id="wireFields">
     <label>پورت UDP تونل<input name="port" dir="ltr" type="number" value="51820" min="1024" max="65535" required></label>
     <label>اندازهٔ MTU<input name="mtu" dir="ltr" type="number" value="1380" min="1280" max="1420" required></label>
    </div>
-   <small>پورت UDP را روی سرور خارج برای IP ایران باز کنید.</small>
+   <small id="wireHint">پورت UDP را روی سرور خارج برای IP ایران باز کنید.</small>
+   <div class="forwardForm">
+    <div class="bar"><label for="ports">فوروارد پورت‌ها</label><button type="button" id="preset">افزودن ۱۴ پورت نمونه</button></div>
+    <textarea id="ports" name="ports" rows="2" dir="ltr" maxlength="1536" placeholder="80,443,8080" spellcheck="false" autocomplete="off"></textarea>
+    <div class="bar"><small id="portCount" aria-live="polite"></small>
+     <select dir="ltr" name="protocol" aria-label="پروتکل فوروارد">
+      <option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option>
+     </select>
+    </div>
+    <small>هر پورت روی همهٔ آدرس‌های ایران به همان پورت در IP داخلی خارج وصل می‌شود. برای غیرفعال کردن فوروارد، فهرست را خالی بگذارید.</small>
+   </div>
   </fieldset>
   <fieldset id="verify" disabled hidden>
    <p>اثر انگشت SSH را با خروجی دستور زیر در کنسول سرور مقابل مقایسه کنید.</p>
@@ -84,7 +96,8 @@
    <code id="fingerprint" dir="ltr"></code>
    <label class="agree"><input type="checkbox" required name="confirm">این اثر انگشت را تأیید می‌کنم.</label>
    <label>رمز SSH<input type="password" dir="ltr" required name="secret" autocomplete="off"></label>
-   <small>رمز فقط برای همین نصب استفاده می‌شود.</small>
+   <small>رمز SSH فقط برای همین درخواست استفاده می‌شود.</small>
+   <code id="confirmPorts" dir="ltr" hidden></code>
   </fieldset>
   <p class="error" role="alert" id="addError"></p>
   <div class="actions"><button class="primary" id="next">بررسی هویت سرور</button><button type="button" class="secondary" id="back" hidden>بازگشت</button></div>
@@ -109,6 +122,11 @@
     <div>دریافت و ارسال<bdi class="traffic"></bdi></div>
    </div>
    <div class="results" hidden></div>
+   <div class="bar forwardRow">
+    <div><small class="portLabel"></small><bdi class="portList"></bdi></div>
+    <button class="secondary editPorts">فوروارد پورت‌ها</button>
+   </div>
+   <p class="error portIssue"></p>
    <p class="error issue"></p>
    <div class="bar bottom"><div class="actions"><button class="secondary test"><svg><use href="#activity"/></svg><span>تست کیفیت</span></button><small>حداکثر ۸ مگابایت</small></div>
    <button class="icon delete" aria-label="حذف تونل" title="حذف تونل"><svg><use href="#trash"/></svg></button></div>

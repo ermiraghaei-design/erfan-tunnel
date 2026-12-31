@@ -23,6 +23,7 @@ import (
 )
 
 type target struct {
+	forwardSpec
 	Name        string `json:"name"`
 	Host        string `json:"host"`
 	SSHPort     int    `json:"sshPort"`
@@ -34,6 +35,9 @@ type target struct {
 }
 
 func (in target) validate(c config, login bool) error {
+	if _, err := in.parse(c.Port); err != nil {
+		return err
+	}
 	ip, _ := netip.ParseAddr(in.Host)
 	local, _ := netip.ParseAddr(c.IP)
 	if !validIP(in.Host) || ip == local || ip.IsPrivate() || in.SSHPort < 1 || in.SSHPort > 65535 || !userPattern.MatchString(in.User) {
@@ -214,6 +218,9 @@ func (n *node) provision(ctx context.Context, in target) (string, error) {
 	data, _ := json.Marshal(request{Action: "add", Link: remote})
 	key, err := runRemote(conn, prefix+binary+" enroll", bytes.NewReader(data))
 	if err != nil {
+		if strings.HasPrefix(key, "ET_ERROR ") {
+			return "", errors.New(strings.TrimPrefix(key, "ET_ERROR "))
+		}
 		return "", fmt.Errorf("تنظیم سمت مقابل انجام نشد. پورت UDP و پشتیبانی WireGuard را بررسی کنید. شناسه برای بررسی مقصد %s", l.ID)
 	}
 	l.PeerKey = key
@@ -224,4 +231,57 @@ func (n *node) provision(ctx context.Context, in target) (string, error) {
 		return "", err
 	}
 	return l.ID, nil
+}
+
+// Only Iran listens on the requested ports. An abroad panel needs a fresh,
+// host-key-pinned SSH login for each edit and keeps the last submitted list.
+func (n *node) editPorts(id string, in target) error {
+	if _, err := in.parse(n.c.Port); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	s, ok := n.links[id]
+	n.mu.Unlock()
+	if !ok {
+		return errors.New("تونل پیدا نشد.")
+	}
+	if n.c.Role == "iran" {
+		return n.updatePorts(id, s.PeerKey, in.forwardSpec)
+	}
+	if in.Host != s.Host {
+		return errors.New("آدرس سرور با تونل مطابقت ندارد.")
+	}
+	in.MTU, in.Port = s.MTU, s.Port
+	if err := in.validate(n.c, true); err != nil {
+		return err
+	}
+	key, err := wgtypes.ParseKey(s.PrivateKey)
+	if err != nil {
+		return errors.New("کلید تونل در دسترس نیست.")
+	}
+	conn, _, err := connect(in, false)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	prefix := ""
+	if in.User != "root" {
+		prefix = "sudo -n "
+	}
+	if remoteVersion, err := runRemote(conn, prefix+binary+" version", nil); err != nil || remoteVersion != version {
+		return errors.New("نسخهٔ برنامهٔ ایران و دسترسی root یا sudo بدون رمز را بررسی کنید.")
+	}
+	req := request{Action: "ports", Link: link{ID: id, PeerKey: key.PublicKey().String(), forwardSpec: in.forwardSpec}}
+	data, _ := json.Marshal(req)
+	out, err := runRemote(conn, prefix+binary+" enroll", bytes.NewReader(data))
+	if err != nil {
+		if strings.HasPrefix(out, "ET_ERROR ") {
+			return errors.New(strings.TrimPrefix(out, "ET_ERROR "))
+		}
+		return errors.New("ذخیرهٔ پورت‌ها روی سرور ایران تأیید نشد.")
+	}
+	if err := n.updatePorts(id, s.PeerKey, in.forwardSpec); err != nil {
+		return fmt.Errorf("تغییر در ایران اعمال شد اما ذخیرهٔ فهرست پنل ناموفق بود (%w)", err)
+	}
+	return nil
 }
