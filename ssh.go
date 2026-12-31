@@ -197,7 +197,6 @@ func (n *node) provision(l link, conn *ssh.Client, prefix string) (string, error
 		return "", err
 	}
 	remote := l
-	remote.Name = l.Name
 	remote.Host = n.c.IP
 	remote.PeerKey = priv.PublicKey().String()
 	data, _ := json.Marshal(request{Action: "add", Link: remote})

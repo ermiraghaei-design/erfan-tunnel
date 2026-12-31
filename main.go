@@ -275,7 +275,11 @@ func setup(args []string) error {
 		return err
 	}
 	generated := ""
-	if args[0] == "setup-peer" {
+	if args[0] == "upgrade-peer" {
+		if c.Port != 0 || (c.Role != "iran" && c.Role != "abroad") {
+			return errors.New("upgrade-peer requires an installed peer without a panel")
+		}
+	} else if args[0] == "setup-peer" {
 		if len(args) != 2 || (args[1] != "iran" && args[1] != "abroad") {
 			return errors.New("invalid peer role")
 		}
@@ -348,7 +352,7 @@ func execute(args []string) error {
 		case "version":
 			fmt.Println(version)
 			return nil
-		case "setup", "setup-peer":
+		case "setup", "setup-peer", "upgrade-peer":
 			return setup(args)
 		case "enroll", "remove":
 			var payload []byte

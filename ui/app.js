@@ -9,6 +9,7 @@ let tab, serverEdit;
 const serverForm=$('serverForm'), ssh=serverForm.elements;
 const tunnelForm=$('tunnelForm'), fields=tunnelForm.elements;
 const findServer=id=>state.servers.find(s=>s.id===id);
+const displayIP=ip=>'\u2066'+ip+'\u2069';
 const setError = (id, message='') => { $(id).textContent = message; };
 const visible = (el, yes) => { el.hidden = !yes; };
 
@@ -292,7 +293,7 @@ serverForm.onsubmit=async e=>{
       const {fingerprint}=await api('fingerprint',pending);
       pending.fingerprint=fingerprint;
       $('fingerprint').textContent=fingerprint;
-      $('remoteHost').textContent=pending.user+' @ '+pending.host;
+      $('remoteHost').textContent=pending.user+' @ '+displayIP(pending.host);
       serverStep(true);
     }else{
       const task=api('server-save',{...pending,password:ssh.secret.value});
@@ -347,10 +348,10 @@ function openTunnel(serverId='',link=null){
   visible($('tunnelSetup'),!link);
   $('tunnelSetup').disabled=!!link;
   visible($('editHint'),!!link);
-  fields.serverId.replaceChildren(new Option('انتخاب سرور…',''),...options.map(s=>new Option(s.name+' · '+s.host,s.id)));
+  fields.serverId.replaceChildren(new Option('انتخاب سرور…',''),...options.map(s=>new Option(s.name===s.host?displayIP(s.host):s.name+' · '+displayIP(s.host),s.id)));
   fields.serverId.value=serverId || (options.length===1 ? options[0].id : '');
   if(link){
-    $('editHint').textContent=link.name+' · '+link.host;
+    $('editHint').textContent=link.name+' · '+displayIP(link.host);
     fields.ports.value=(link.ports || '').split(',').join(', ');
     fields.protocol.value=link.protocol || 'tcp';
   }
@@ -376,9 +377,10 @@ tunnelForm.onsubmit=async e=>{
     $('tunnelDialog').close();
     await refresh();
   }catch(err){
-    if(err.needLogin || (!editing || state?.role==='abroad') && fields.password.disabled){
+    if(!state)return;
+    if(err.needLogin || (!editing || state.role==='abroad') && fields.password.disabled){
       await refresh();
-      if(err.needLogin || !findServer(fields.serverId.value)?.ready)passwordBox(true);
+      if(state && (err.needLogin || !findServer(fields.serverId.value)?.ready))passwordBox(true);
     }
     setError('tunnelError',err.message);
     $('tunnelDialog').scrollTop=$('tunnelDialog').scrollHeight;

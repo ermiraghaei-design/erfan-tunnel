@@ -31,4 +31,8 @@ echo "Erfan Tunnel $version · Linux $arch"
 curl --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 240 --retry 2 -fsSL "$base/erfan-tunnel-linux-$arch" -o "$file"
 printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status || { echo 'Checksum mismatch' >&2; exit 1; }
 chmod 700 "$file"
-"$file" setup "$amd64" "$arm64" </dev/tty
+if [[ ${1:-} == --upgrade-peer ]]; then
+  "$file" upgrade-peer
+else
+  "$file" setup "$amd64" "$arm64" </dev/tty
+fi

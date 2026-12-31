@@ -4,6 +4,10 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && ! -e /etc/erfan-tunnel && ! -e /usr/local/bin/erfan-tunnel ]] || exit 1
 go test -c -o dist/check .
 sudo python3 scripts/panel_smoke.py
+if sudo ./dist/erfan-tunnel-linux-amd64 upgrade-peer; then
+  echo "A peer-only upgrade must never replace a panel" >&2
+  exit 1
+fi
 sudo ./dist/erfan-tunnel-linux-amd64 setup-peer abroad
 sudo ip netns add et-test
 sudo ip netns attach et-abroad "$$"

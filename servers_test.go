@@ -1,12 +1,95 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 )
+
+// This local SSH fixture only answers the version request with a fixed string.
+func TestRegistrationLoginIsSingleUse(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, _ []byte) (*ssh.Permissions, error) { return nil, nil }}
+	cfg.AddHostKey(signer)
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		raw, e := listener.Accept()
+		if e != nil {
+			return
+		}
+		defer raw.Close()
+		raw.SetDeadline(time.Now().Add(5 * time.Second))
+		srv, channels, requests, e := ssh.NewServerConn(raw, cfg)
+		if e != nil {
+			return
+		}
+		defer srv.Close()
+		go ssh.DiscardRequests(requests)
+		ch, ok := <-channels
+		if !ok || ch.ChannelType() != "session" {
+			return
+		}
+		stream, commands, e := ch.Accept()
+		if e != nil {
+			return
+		}
+		defer stream.Close()
+		req, ok := <-commands
+		var cmd struct{ Command string }
+		if !ok || req.Type != "exec" || ssh.Unmarshal(req.Payload, &cmd) != nil || cmd.Command != binary+" version" {
+			return
+		}
+		req.Reply(true, nil)
+		io.WriteString(stream, version+"\n")
+		stream.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+		stream.Close()
+		srv.Wait()
+	}()
+	input := serverInput{Host: "127.0.0.1", User: "root", SSHPort: listener.Addr().(*net.TCPAddr).Port, Fingerprint: ssh.FingerprintSHA256(signer.PublicKey())}
+	s := input.record()
+	conn, _, err := connect(s.target(token(16)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	n := newNode(config{Role: "iran"})
+	n.dir = t.TempDir()
+	if err := n.saveServer(s, "first", conn); err != nil {
+		t.Fatal(err)
+	}
+	if n.catalog("second")[0].Ready || !n.catalog("first")[0].Ready {
+		t.Fatal("incorrect login scope")
+	}
+	if _, err := n.serverConnection(s, "second", ""); !errors.Is(err, needLogin) {
+		t.Fatal("login crossed sessions")
+	}
+	if _, err := n.serverConnection(s, "first", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.serverConnection(s, "first", ""); !errors.Is(err, needLogin) {
+		t.Fatal("login was reused")
+	}
+}
 
 func TestRegistry(t *testing.T) {
 	c := config{Role: "iran", IP: "192.0.2.5", Port: 14563}

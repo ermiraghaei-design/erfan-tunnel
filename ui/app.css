@@ -50,7 +50,7 @@ header{border-bottom:1px solid var(--line);background:#0b121ddd}
 header .bar{height:82px;direction:ltr}
 header button{direction:rtl}
 .tabs{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);margin-top:16px}
-.tabs button{border-radius:0;color:var(--gray);padding:14px 18px;border-bottom:2px solid transparent}
+.tabs button{border-radius:0;color:var(--gray);padding:14px 18px;border-bottom:2px solid transparent;transition:none}
 .tabs button[aria-pressed=true]{color:var(--mint);border-bottom-color:currentColor}
 .tabs button:hover{background:#ffffff05}
 .tabs span{background:#1b2b3d;min-width:24px;padding:0 6px;border-radius:8px;font-size:13px}
