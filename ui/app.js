@@ -118,6 +118,8 @@ function showHTTPS(info){
   const link=$('httpsLink');
   if(info.url){link.href=info.url;link.textContent=info.url;}
   visible(link,!!info.url);
+  setError('httpsNames',info.names?.length?'نام‌های گواهی '+info.names.join(' · '):'');
+  visible($('httpsNames'),!!info.names?.length);
   const dates=[];
   if(info.expires)dates.push('اعتبار تا '+new Date(info.expires).toLocaleDateString('fa-IR'));
   if(info.nextCheck)dates.push((info.error?'تلاش بعدی ':'زمان بررسی تمدید ')+new Date(info.nextCheck).toLocaleString('fa-IR'));
@@ -142,6 +144,7 @@ async function refreshHTTPS(populate=false){
       httpsForm.elements.domain.value=info.domain;
       httpsForm.elements.method.value=info.method || 'http-01';
       httpsForm.elements.zone.value=info.zone || '';
+      httpsForm.elements.wildcard.checked=!!info.wildcard;
       showArvanFields();
     }
     showHTTPS(info);
@@ -185,7 +188,10 @@ httpsForm.onsubmit=async e=>{
   setError('httpsError');
   try{
     const fields=httpsForm.elements;
-    const info=await api('https-configure',{domain:fields.domain.value,method:fields.method.value,zone:fields.zone.value,arvanKey:fields.arvanKey.value});
+    const info=await api('https-configure',{
+      domain:fields.domain.value,method:fields.method.value,zone:fields.zone.value,
+      arvanKey:fields.arvanKey.value,wildcard:fields.wildcard.checked
+    });
     if(!httpsDialog.open)return;
     httpsForm.elements.domain.value=info.domain;
     httpsForm.elements.arvanKey.value='';

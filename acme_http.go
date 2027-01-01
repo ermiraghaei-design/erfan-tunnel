@@ -141,7 +141,7 @@ func connectACME(ctx context.Context, dir, file string) (*acme.Client, error) {
 	return client, nil
 }
 
-func finalizeCertificate(ctx context.Context, client *acme.Client, orderURI, domain string) (certificateFiles, error) {
+func finalizeCertificate(ctx context.Context, client *acme.Client, orderURI, domain string, names ...string) (certificateFiles, error) {
 	var files certificateFiles
 	order, err := client.WaitOrder(ctx, orderURI)
 	if err != nil {
@@ -151,7 +151,10 @@ func finalizeCertificate(ctx context.Context, client *acme.Client, orderURI, dom
 	if err != nil {
 		return files, err
 	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{domain}}, certKey)
+	if len(names) == 0 {
+		names = []string{domain}
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: names}, certKey)
 	if err != nil {
 		return files, err
 	}

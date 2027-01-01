@@ -201,6 +201,7 @@ func newHandler(n *node) http.Handler {
 				var body struct {
 					Domain                 *string
 					Method, Zone, ArvanKey string
+					Wildcard               bool
 				}
 				if !decode(w, r, &body) {
 					return
@@ -209,7 +210,9 @@ func newHandler(n *node) http.Handler {
 					fail(w, 400, "دامنه را وارد یا پاک کنید.")
 					return
 				}
-				if err := n.https.configure(httpsSettings{Domain: *body.Domain, Method: body.Method, Zone: body.Zone, ArvanKey: body.ArvanKey}); err != nil {
+				if err := n.https.configure(httpsSettings{
+					Domain: *body.Domain, Method: body.Method, Zone: body.Zone, ArvanKey: body.ArvanKey, Wildcard: body.Wildcard,
+				}); err != nil {
 					fail(w, 400, err.Error())
 					return
 				}

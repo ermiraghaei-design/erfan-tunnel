@@ -158,6 +158,36 @@ func TestHTTPSManualRetry(t *testing.T) {
 	}
 }
 
+func TestHTTPSWildcardCertificateScope(t *testing.T) {
+	const zone = "example.org"
+	const domain = "panel.example.org"
+	settings := httpsSettings{Domain: domain, Method: "dns-01", Zone: zone, Wildcard: true}
+	m := newPanelHTTPS(t.TempDir(), 14563)
+	if err := m.configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.coversScope(&tls.Certificate{Leaf: &x509.Certificate{DNSNames: []string{domain}}}) {
+		t.Fatal("single-name certificate satisfied the wildcard request")
+	}
+	cert := &tls.Certificate{Leaf: &x509.Certificate{
+		DNSNames: []string{zone, "*." + zone}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+	}}
+	m.cert = cert
+	fallback := &tls.Certificate{}
+	for _, host := range []string{zone, domain, "www." + zone} {
+		got, _ := m.certificateFor(&tls.ClientHelloInfo{ServerName: host}, fallback)
+		if got != cert {
+			t.Errorf("scope did not serve %s", host)
+		}
+	}
+	for _, host := range []string{"a.b." + zone, "elsewhere.example", "192.0.2.1"} {
+		got, _ := m.certificateFor(&tls.ClientHelloInfo{ServerName: host}, fallback)
+		if got != fallback {
+			t.Errorf("wildcard served outside its scope for %s", host)
+		}
+	}
+}
+
 func TestHTTP01RelayPreservesOtherTraffic(t *testing.T) {
 	m := newPanelHTTPS(t.TempDir(), 14563)
 	const path = "/.well-known/acme-challenge/fixture"

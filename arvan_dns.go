@@ -112,19 +112,45 @@ func (a arvanDNS) remove(ctx context.Context, record arvanRecord) error {
 
 func (a arvanDNS) cleanup(dir string) {
 	path := filepath.Join(dir, arvanCleanupFile)
-	var record arvanRecord
-	if readJSON(path, &record) != nil || record.Zone != a.zone {
+	records, err := storedArvanRecords(path)
+	if err != nil || len(records) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if err := a.remove(ctx, record); err != nil {
-		log.Printf("panel DNS cleanup: %v", err)
-		return
+	left := make([]arvanRecord, 0, len(records))
+	for _, record := range records {
+		if err := a.remove(ctx, record); err != nil {
+			left = append(left, record)
+			log.Printf("panel DNS cleanup: %v", err)
+		}
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if len(left) > 0 {
+		if err := writeJSON(path, left); err != nil {
+			log.Printf("panel DNS cleanup tracking: %v", err)
+		}
+	} else if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		log.Printf("panel DNS cleanup tracking: %v", err)
 	}
+}
+
+func storedArvanRecords(path string) ([]arvanRecord, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var records []arvanRecord
+	if err := json.Unmarshal(data, &records); err == nil {
+		return records, nil
+	}
+	var previous arvanRecord
+	if err := json.Unmarshal(data, &previous); err != nil {
+		return nil, err
+	}
+	return []arvanRecord{previous}, nil
 }
 
 func dnsTXTExists(ctx context.Context, name, value string) bool {
@@ -132,13 +158,15 @@ func dnsTXTExists(ctx context.Context, name, value string) bool {
 	return err == nil && slices.Contains(values, value)
 }
 
-func waitForDNSProof(ctx context.Context, pending dnsOrder) error {
+func waitForDNSProof(ctx context.Context, proofs []dnsProof) error {
 	poll, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
-		if dnsTXTExists(poll, pending.recordName(), pending.Value) {
+		if !slices.ContainsFunc(proofs, func(proof dnsProof) bool {
+			return !dnsTXTExists(poll, proof.Name, proof.Value)
+		}) {
 			return nil
 		}
 		select {
@@ -152,33 +180,38 @@ func waitForDNSProof(ctx context.Context, pending dnsOrder) error {
 func (m *panelHTTPS) obtainArvanCertificate(ctx context.Context, settings httpsSettings) (certificateFiles, error) {
 	provider := newArvanDNS(settings.Zone, settings.ArvanKey)
 	provider.cleanup(m.dir)
+	cleanup := filepath.Join(m.dir, arvanCleanupFile)
+	records, err := storedArvanRecords(cleanup)
+	if err != nil || len(records) != 0 {
+		return certificateFiles{}, errors.New("حذف رکورد موقت قبلی در آروان ناموفق بود.")
+	}
 	client, err := connectACME(ctx, m.dir, dnsAccountKey)
 	if err != nil {
 		return certificateFiles{}, err
 	}
-	pending, err := requestDNSOrder(ctx, client, m.dir, settings.Domain)
+	pending, err := requestDNSOrder(ctx, client, m.dir, settings.Domain, settings.wildcardZone())
 	if err != nil {
 		return certificateFiles{}, err
 	}
-	if pending.Value != "" && !dnsTXTExists(ctx, pending.recordName(), pending.Value) {
-		cleanup := filepath.Join(m.dir, arvanCleanupFile)
-		if _, err := os.Stat(cleanup); err == nil {
-			return certificateFiles{}, errors.New("حذف رکورد موقت قبلی در آروان ناموفق بود.")
+	defer provider.cleanup(m.dir)
+	for _, proof := range pending.Proofs {
+		if dnsTXTExists(ctx, proof.Name, proof.Value) {
+			continue
 		}
-		record, err := provider.createTXT(ctx, pending.recordName(), pending.Value)
+		record, err := provider.createTXT(ctx, proof.Name, proof.Value)
 		if err != nil {
 			return certificateFiles{}, err
 		}
-		if err := writeJSON(cleanup, record); err != nil {
+		records = append(records, record)
+		if err := writeJSON(cleanup, records); err != nil {
 			clean, done := context.WithTimeout(context.Background(), 20*time.Second)
 			defer done()
 			provider.remove(clean, record)
 			return certificateFiles{}, err
 		}
-		defer provider.cleanup(m.dir)
-		if err := waitForDNSProof(ctx, pending); err != nil {
-			return certificateFiles{}, err
-		}
+	}
+	if err := waitForDNSProof(ctx, pending.Proofs); err != nil {
+		return certificateFiles{}, err
 	}
 	return finishDNSOrder(ctx, client, m.dir, pending)
 }

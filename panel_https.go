@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,22 @@ type httpsSettings struct {
 	Method   string `json:"method,omitempty"`
 	Zone     string `json:"zone,omitempty"`
 	ArvanKey string `json:"arvanKey,omitempty"`
+	Wildcard bool   `json:"wildcard,omitempty"`
+}
+
+func (s httpsSettings) wildcardZone() string {
+	if s.Method == "dns-01" && s.Wildcard {
+		return s.Zone
+	}
+	return ""
+}
+
+func (s httpsSettings) coversScope(cert *tls.Certificate) bool {
+	if cert == nil {
+		return false
+	}
+	zone := s.wildcardZone()
+	return zone == "" || slices.Contains(cert.Leaf.DNSNames, zone) && slices.Contains(cert.Leaf.DNSNames, "*."+zone)
 }
 
 type certificateFiles struct {
@@ -54,9 +71,6 @@ type certificateFiles struct {
 }
 
 func (c certificateFiles) pair(domain string) (*tls.Certificate, error) {
-	if c.Domain != domain {
-		return nil, errors.New("certificate belongs to a different domain")
-	}
 	pair, err := tls.X509KeyPair(c.Certificate, c.Key)
 	if err != nil {
 		return nil, err
@@ -84,6 +98,8 @@ type httpsStatus struct {
 	Method     string     `json:"method,omitempty"`
 	Zone       string     `json:"zone,omitempty"`
 	ArvanReady bool       `json:"arvanReady,omitempty"`
+	Wildcard   bool       `json:"wildcard,omitempty"`
+	Names      []string   `json:"names,omitempty"`
 }
 
 type panelHTTPS struct {
@@ -159,6 +175,9 @@ func (m *panelHTTPS) configure(next httpsSettings) error {
 			return errors.New("زون آروان باید خود دامنه یا زون بالادستی آن باشد.")
 		}
 		next.Zone = zone
+		if next.Wildcard && domain != zone && strings.Contains(strings.TrimSuffix(domain, "."+zone), ".") {
+			return errors.New("برای گواهی وایلدکارد، دامنهٔ پنل باید خود زون یا زیردامنهٔ یک‌سطحی آن باشد.")
+		}
 		next.ArvanKey = strings.TrimSpace(next.ArvanKey)
 		if len(next.ArvanKey) > 512 || strings.ContainsAny(next.ArvanKey, "\r\n") {
 			return errors.New("کلید API آروان معتبر نیست.")
@@ -216,7 +235,7 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 	defer m.mu.RUnlock()
 	s := httpsStatus{
 		Domain: m.settings.Domain, Status: "disabled", Method: m.settings.Method,
-		Zone: m.settings.Zone, ArvanReady: m.settings.ArvanKey != "",
+		Zone: m.settings.Zone, ArvanReady: m.settings.ArvanKey != "", Wildcard: m.settings.Wildcard,
 	}
 	if s.Domain == "" {
 		return s
@@ -225,6 +244,7 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 	now := time.Now()
 	if m.cert != nil {
 		s.Expires = &m.cert.Leaf.NotAfter
+		s.Names = m.cert.Leaf.DNSNames
 		if now.Before(m.cert.Leaf.NotAfter) && !now.Before(m.cert.Leaf.NotBefore) {
 			host := s.Domain
 			if m.port != 443 {
@@ -255,11 +275,15 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 func (m *panelHTTPS) certificateFor(hello *tls.ClientHelloInfo, fallback *tls.Certificate) (*tls.Certificate, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.cert != nil && strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), m.settings.Domain) {
-		now := time.Now()
-		if !now.Before(m.cert.Leaf.NotBefore) && now.Before(m.cert.Leaf.NotAfter) {
-			return m.cert, nil
-		}
+	if m.cert == nil {
+		return fallback, nil
+	}
+	host := strings.TrimSuffix(hello.ServerName, ".")
+	allowed := strings.EqualFold(host, m.settings.Domain) ||
+		m.settings.wildcardZone() != "" && m.settings.coversScope(m.cert) && m.cert.Leaf.VerifyHostname(host) == nil
+	now := time.Now()
+	if allowed && !now.Before(m.cert.Leaf.NotBefore) && now.Before(m.cert.Leaf.NotAfter) {
+		return m.cert, nil
 	}
 	return fallback, nil
 }
@@ -283,7 +307,7 @@ func (m *panelHTTPS) checkCertificate(ctx context.Context, forwardsHTTP func() b
 	now := time.Now()
 	settings := m.settings
 	domain := settings.Domain
-	if domain == "" || m.running || now.Before(m.retry) || m.cert != nil && now.Before(renewalDate(m.cert)) ||
+	if domain == "" || m.running || now.Before(m.retry) || settings.coversScope(m.cert) && now.Before(renewalDate(m.cert)) ||
 		settings.Method == "dns-01" && settings.ArvanKey == "" {
 		m.mu.Unlock()
 		return
@@ -307,12 +331,15 @@ func (m *panelHTTPS) checkCertificate(ctx context.Context, forwardsHTTP func() b
 	var pair *tls.Certificate
 	if err == nil {
 		pair, err = files.pair(domain)
+		if err == nil && !settings.coversScope(pair) {
+			err = errors.New("گواهی صادرشده تمام نام‌های درخواستی را پوشش نمی‌دهد.")
+		}
 	}
 	if err == nil {
 		err = writeJSON(filepath.Join(m.dir, httpsCertificateName), files)
 	}
 	if err == nil && settings.Method == "dns-01" {
-		os.Remove(filepath.Join(m.dir, dnsPendingFile))
+		os.Remove(filepath.Join(m.dir, dnsOrderFile(settings.wildcardZone())))
 	}
 
 	m.mu.Lock()

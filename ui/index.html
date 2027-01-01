@@ -105,6 +105,7 @@
    <small id="httpsHint">برای HTTP-01، دامنه باید به سرور پنل برسد و پورت TCP ۸۰ از اینترنت در دسترس باشد.</small>
    <div id="arvanFields" hidden>
     <label>زون در آروان<input type="text" name="zone" dir="ltr" maxlength="253" placeholder="example.com" autocomplete="off" spellcheck="false"></label>
+    <label class="agree"><input type="checkbox" name="wildcard">پوشش دامنهٔ اصلی و زیردامنه‌های یک‌سطحی</label>
     <label>کلید API ماشین‌یوزر<input type="password" dir="ltr" name="arvanKey" autocomplete="off" maxlength="512" aria-describedby="arvanKeyHint"></label>
     <small id="arvanKeyHint">برای تمدید خودکار، کلید ساخت و حذف رکورد DNS همین زون را وارد کنید.</small>
    </div>
@@ -112,6 +113,7 @@
   <div class="httpsSummary">
    <strong id="httpsStatus" role="status"></strong>
    <a id="httpsLink" dir="ltr" target="_blank" rel="noopener noreferrer" hidden></a>
+   <small id="httpsNames" hidden></small>
    <small id="httpsDates" hidden></small>
    <p class="error" id="httpsIssue" hidden></p>
    <button class="secondary" type="button" id="retryHTTPS" hidden>تلاش دوباره</button>
