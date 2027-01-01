@@ -99,8 +99,16 @@
 <dialog id="httpsDialog" aria-labelledby="httpsTitle">
  <form id="httpsForm">
   <div class="bar"><h2 id="httpsTitle">دامنه و گواهی پنل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
-  <label>دامنهٔ پنل<input type="text" name="domain" dir="ltr" maxlength="253" placeholder="panel.example.com" autocomplete="off" spellcheck="false" aria-describedby="httpsHint"></label>
-  <small id="httpsHint">دامنه باید به این سرور برسد و پورت TCP ۸۰ از اینترنت در دسترس باشد. برای غیرفعال کردن گواهی دامنه، فیلد را خالی بگذارید.</small>
+  <fieldset id="httpsFields">
+   <label>دامنهٔ پنل<input type="text" name="domain" dir="ltr" maxlength="253" placeholder="panel.example.com" autocomplete="off" spellcheck="false"></label>
+   <label>روش اعتبارسنجی<select name="method"><option value="http-01">HTTP-01 · پورت ۸۰</option><option value="dns-01">DNS-01 · آروان‌کلاد</option></select></label>
+   <small id="httpsHint">برای HTTP-01، دامنه باید به سرور پنل برسد و پورت TCP ۸۰ از اینترنت در دسترس باشد.</small>
+   <div id="arvanFields" hidden>
+    <label>زون در آروان<input type="text" name="zone" dir="ltr" maxlength="253" placeholder="example.com" autocomplete="off" spellcheck="false"></label>
+    <label>کلید API ماشین‌یوزر<input type="password" dir="ltr" name="arvanKey" autocomplete="off" maxlength="512" aria-describedby="arvanKeyHint"></label>
+    <small id="arvanKeyHint">برای تمدید خودکار، کلید ساخت و حذف رکورد DNS همین زون را وارد کنید.</small>
+   </div>
+  </fieldset>
   <div class="httpsSummary">
    <strong id="httpsStatus" role="status"></strong>
    <a id="httpsLink" dir="ltr" target="_blank" rel="noopener noreferrer" hidden></a>

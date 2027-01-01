@@ -41,7 +41,10 @@ func panelDomain(input string) (string, error) {
 }
 
 type httpsSettings struct {
-	Domain string `json:"domain"`
+	Domain   string `json:"domain"`
+	Method   string `json:"method,omitempty"`
+	Zone     string `json:"zone,omitempty"`
+	ArvanKey string `json:"arvanKey,omitempty"`
 }
 
 type certificateFiles struct {
@@ -71,13 +74,16 @@ func (c certificateFiles) pair(domain string) (*tls.Certificate, error) {
 }
 
 type httpsStatus struct {
-	Domain    string     `json:"domain"`
-	URL       string     `json:"url,omitempty"`
-	Status    string     `json:"status"`
-	Expires   *time.Time `json:"expires,omitempty"`
-	NextCheck *time.Time `json:"nextCheck,omitempty"`
-	Error     string     `json:"error,omitempty"`
-	CanRetry  bool       `json:"canRetry,omitempty"`
+	Domain     string     `json:"domain"`
+	URL        string     `json:"url,omitempty"`
+	Status     string     `json:"status"`
+	Expires    *time.Time `json:"expires,omitempty"`
+	NextCheck  *time.Time `json:"nextCheck,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	CanRetry   bool       `json:"canRetry,omitempty"`
+	Method     string     `json:"method,omitempty"`
+	Zone       string     `json:"zone,omitempty"`
+	ArvanReady bool       `json:"arvanReady,omitempty"`
 }
 
 type panelHTTPS struct {
@@ -86,13 +92,13 @@ type panelHTTPS struct {
 	wake      chan struct{}
 	challenge atomic.Pointer[http01Response]
 
-	mu      sync.RWMutex
-	domain  string
-	cert    *tls.Certificate
-	running bool
-	retry   time.Time
-	manual  time.Time
-	lastErr string
+	mu       sync.RWMutex
+	settings httpsSettings
+	cert     *tls.Certificate
+	running  bool
+	retry    time.Time
+	manual   time.Time
+	lastErr  string
 }
 
 func newPanelHTTPS(dir string, port int) *panelHTTPS {
@@ -109,7 +115,11 @@ func newPanelHTTPS(dir string, port int) *panelHTTPS {
 		log.Printf("panel HTTPS settings: %v", err)
 		return m
 	}
-	m.domain = domain
+	settings.Domain = domain
+	if settings.Method == "" {
+		settings.Method = "http-01"
+	}
+	m.settings = settings
 	m.cert = m.loadCertificate(domain)
 	return m
 }
@@ -126,23 +136,49 @@ func (m *panelHTTPS) loadCertificate(domain string) *tls.Certificate {
 	return cert
 }
 
-func (m *panelHTTPS) configure(input string) error {
-	domain, err := panelDomain(input)
+func (m *panelHTTPS) configure(next httpsSettings) error {
+	domain, err := panelDomain(next.Domain)
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if domain == m.domain {
+	next.Domain = domain
+	if next.Method == "" {
+		next.Method = "http-01"
+		if domain == m.settings.Domain && m.settings.Method != "" {
+			next.Method = m.settings.Method
+		}
+	}
+	switch {
+	case domain == "" || next.Method == "http-01":
+		next = httpsSettings{Domain: domain, Method: "http-01"}
+	case next.Method == "dns-01":
+		zone, err := panelDomain(next.Zone)
+		if err != nil || zone == "" || domain != zone && !strings.HasSuffix(domain, "."+zone) {
+			return errors.New("زون آروان باید خود دامنه یا زون بالادستی آن باشد.")
+		}
+		next.Zone = zone
+		next.ArvanKey = strings.TrimSpace(next.ArvanKey)
+		if len(next.ArvanKey) > 512 || strings.ContainsAny(next.ArvanKey, "\r\n") {
+			return errors.New("کلید API آروان معتبر نیست.")
+		}
+		if next.ArvanKey == "" && zone == m.settings.Zone {
+			next.ArvanKey = m.settings.ArvanKey
+		}
+	default:
+		return errors.New("روش اعتبارسنجی دامنه معتبر نیست.")
+	}
+	if next == m.settings {
 		return nil
 	}
 	if m.running {
 		return errors.New("صدور یا تمدید گواهی در جریان است. پس از پایان آن دوباره تلاش کنید.")
 	}
-	if err := writeJSON(filepath.Join(m.dir, httpsConfigName), httpsSettings{Domain: domain}); err != nil {
+	if err := writeJSON(filepath.Join(m.dir, httpsConfigName), next); err != nil {
 		return errors.New("ذخیرهٔ دامنه روی پنل انجام نشد.")
 	}
-	m.domain, m.cert = domain, m.loadCertificate(domain)
+	m.settings, m.cert = next, m.loadCertificate(domain)
 	m.retry, m.lastErr = time.Time{}, ""
 	m.signal()
 	return nil
@@ -158,7 +194,7 @@ func (m *panelHTTPS) signal() {
 func (m *panelHTTPS) retryIssue() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.domain == "" || m.running || m.lastErr == "" {
+	if m.settings.Domain == "" || m.running || m.lastErr == "" {
 		return errors.New("در حال حاضر درخواستی برای تلاش دوباره وجود ندارد.")
 	}
 	now := time.Now()
@@ -178,8 +214,11 @@ func renewalDate(cert *tls.Certificate) time.Time {
 func (m *panelHTTPS) snapshot() httpsStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	s := httpsStatus{Domain: m.domain, Status: "disabled"}
-	if m.domain == "" {
+	s := httpsStatus{
+		Domain: m.settings.Domain, Status: "disabled", Method: m.settings.Method,
+		Zone: m.settings.Zone, ArvanReady: m.settings.ArvanKey != "",
+	}
+	if s.Domain == "" {
 		return s
 	}
 	s.Status, s.Error = "pending", m.lastErr
@@ -187,7 +226,7 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 	if m.cert != nil {
 		s.Expires = &m.cert.Leaf.NotAfter
 		if now.Before(m.cert.Leaf.NotAfter) && !now.Before(m.cert.Leaf.NotBefore) {
-			host := m.domain
+			host := s.Domain
 			if m.port != 443 {
 				host = net.JoinHostPort(host, strconv.Itoa(m.port))
 			}
@@ -204,6 +243,11 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 		if s.URL == "" {
 			s.Status = "failed"
 		}
+	} else if m.settings.Method == "dns-01" && !s.ArvanReady {
+		s.NextCheck = nil
+		if s.URL == "" {
+			s.Status = "dns-key"
+		}
 	}
 	return s
 }
@@ -211,7 +255,7 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 func (m *panelHTTPS) certificateFor(hello *tls.ClientHelloInfo, fallback *tls.Certificate) (*tls.Certificate, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.cert != nil && strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), m.domain) {
+	if m.cert != nil && strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), m.settings.Domain) {
 		now := time.Now()
 		if !now.Before(m.cert.Leaf.NotBefore) && now.Before(m.cert.Leaf.NotAfter) {
 			return m.cert, nil
@@ -237,16 +281,28 @@ func (m *panelHTTPS) maintain(ctx context.Context, forwardsHTTP func() bool) {
 func (m *panelHTTPS) checkCertificate(ctx context.Context, forwardsHTTP func() bool) {
 	m.mu.Lock()
 	now := time.Now()
-	domain := m.domain
-	if domain == "" || m.running || now.Before(m.retry) || m.cert != nil && now.Before(renewalDate(m.cert)) {
+	settings := m.settings
+	domain := settings.Domain
+	if domain == "" || m.running || now.Before(m.retry) || m.cert != nil && now.Before(renewalDate(m.cert)) ||
+		settings.Method == "dns-01" && settings.ArvanKey == "" {
 		m.mu.Unlock()
 		return
 	}
 	m.running = true
 	m.mu.Unlock()
 
-	order, cancel := context.WithTimeout(ctx, 110*time.Second)
-	files, err := m.obtainCertificate(order, domain, forwardsHTTP)
+	timeout := 110 * time.Second
+	if settings.Method == "dns-01" {
+		timeout = 5 * time.Minute
+	}
+	order, cancel := context.WithTimeout(ctx, timeout)
+	var files certificateFiles
+	var err error
+	if settings.Method == "dns-01" {
+		files, err = m.obtainArvanCertificate(order, settings)
+	} else {
+		files, err = m.obtainCertificate(order, domain, forwardsHTTP)
+	}
 	cancel()
 	var pair *tls.Certificate
 	if err == nil {
@@ -254,6 +310,9 @@ func (m *panelHTTPS) checkCertificate(ctx context.Context, forwardsHTTP func() b
 	}
 	if err == nil {
 		err = writeJSON(filepath.Join(m.dir, httpsCertificateName), files)
+	}
+	if err == nil && settings.Method == "dns-01" {
+		os.Remove(filepath.Join(m.dir, dnsPendingFile))
 	}
 
 	m.mu.Lock()

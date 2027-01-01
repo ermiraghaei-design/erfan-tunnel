@@ -86,7 +86,10 @@ func (m *panelHTTPS) routeHTTP01(conn *net.TCPConn) net.Conn {
 }
 
 func acmeAccountKey(dir string) (*ecdsa.PrivateKey, error) {
-	path := filepath.Join(dir, "acme-account.key")
+	return acmeAccountKeyFile(filepath.Join(dir, "acme-account.key"))
+}
+
+func acmeAccountKeyFile(path string) (*ecdsa.PrivateKey, error) {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		return x509.ParseECPrivateKey(data)
@@ -110,13 +113,9 @@ func acmeAccountKey(dir string) (*ecdsa.PrivateKey, error) {
 
 func (m *panelHTTPS) obtainCertificate(ctx context.Context, domain string, forwardsHTTP func() bool) (certificateFiles, error) {
 	var files certificateFiles
-	key, err := acmeAccountKey(m.dir)
+	client, err := connectACME(ctx, m.dir, "acme-account.key")
 	if err != nil {
-		return files, fmt.Errorf("آماده‌سازی حساب گواهی: %w", err)
-	}
-	client := &acme.Client{Key: key, DirectoryURL: acme.LetsEncryptURL}
-	if _, err := client.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
-		return files, fmt.Errorf("اتصال به Let's Encrypt: %w", err)
+		return files, err
 	}
 	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(domain))
 	if err != nil {
@@ -127,7 +126,24 @@ func (m *panelHTTPS) obtainCertificate(ctx context.Context, domain string, forwa
 			return files, fmt.Errorf("اعتبارسنجی دامنه از پورت ۸۰: %w", err)
 		}
 	}
-	order, err = client.WaitOrder(ctx, order.URI)
+	return finalizeCertificate(ctx, client, order.URI, domain)
+}
+
+func connectACME(ctx context.Context, dir, file string) (*acme.Client, error) {
+	key, err := acmeAccountKeyFile(filepath.Join(dir, file))
+	if err != nil {
+		return nil, fmt.Errorf("آماده‌سازی حساب گواهی: %w", err)
+	}
+	client := &acme.Client{Key: key, DirectoryURL: acme.LetsEncryptURL}
+	if _, err := client.Register(ctx, &acme.Account{}, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+		return nil, fmt.Errorf("اتصال به Let's Encrypt: %w", err)
+	}
+	return client, nil
+}
+
+func finalizeCertificate(ctx context.Context, client *acme.Client, orderURI, domain string) (certificateFiles, error) {
+	var files certificateFiles
+	order, err := client.WaitOrder(ctx, orderURI)
 	if err != nil {
 		return files, fmt.Errorf("تأیید سفارش گواهی: %w", err)
 	}

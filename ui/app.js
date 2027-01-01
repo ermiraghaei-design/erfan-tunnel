@@ -113,7 +113,7 @@ passwordForm.onsubmit=async e=>{
 };
 
 function showHTTPS(info){
-  const statuses={disabled:'گواهی عمومی تنظیم نشده',pending:'در صف صدور گواهی',issuing:'صدور یا تمدید در جریان است',active:'گواهی فعال است',failed:'صدور گواهی ناموفق بود'};
+  const statuses={disabled:'گواهی عمومی تنظیم نشده',pending:'در صف صدور گواهی',issuing:'صدور یا تمدید در جریان است',active:'گواهی فعال است',failed:'صدور گواهی ناموفق بود','dns-key':'در انتظار کلید API آروان'};
   setError('httpsStatus',statuses[info.status] || '');
   const link=$('httpsLink');
   if(info.url){link.href=info.url;link.textContent=info.url;}
@@ -126,12 +126,24 @@ function showHTTPS(info){
   setError('httpsIssue',info.error || '');
   visible($('httpsIssue'),!!info.error);
   visible($('retryHTTPS'),!!info.canRetry);
+  setError('arvanKeyHint',info.arvanReady?'کلید ذخیره شده است. برای جایگزینی، کلید جدید را وارد کنید.':'برای تمدید خودکار، کلید ساخت و حذف رکورد DNS همین زون را وارد کنید.');
+}
+function showArvanFields(){
+  const dns=httpsForm.elements.method.value==='dns-01';
+  visible($('arvanFields'),dns);
+  visible($('httpsHint'),!dns);
+  httpsForm.elements.zone.required=dns;
 }
 async function refreshHTTPS(populate=false){
   try{
     const info=await api('https-status');
     if(!httpsDialog.open)return;
-    if(populate)httpsForm.elements.domain.value=info.domain;
+    if(populate){
+      httpsForm.elements.domain.value=info.domain;
+      httpsForm.elements.method.value=info.method || 'http-01';
+      httpsForm.elements.zone.value=info.zone || '';
+      showArvanFields();
+    }
     showHTTPS(info);
   }catch(err){
     if(httpsDialog.open)setError('httpsError',err.message);
@@ -141,15 +153,20 @@ $('openHTTPS').onclick=async()=>{
   httpsForm.reset();
   setError('httpsError');
   showHTTPS({status:''});
-  httpsForm.elements.domain.disabled=true;
+  showArvanFields();
+  $('httpsFields').disabled=true;
   $('saveHTTPS').disabled=true;
   httpsDialog.showModal();
   await refreshHTTPS(true);
-  httpsForm.elements.domain.disabled=false;
+  $('httpsFields').disabled=false;
   $('saveHTTPS').disabled=false;
   if(httpsDialog.open)httpsPoll=setInterval(()=>refreshHTTPS(),3000);
 };
-httpsDialog.onclose=()=>clearInterval(httpsPoll);
+httpsDialog.onclose=()=>{
+  clearInterval(httpsPoll);
+  httpsForm.reset();
+};
+httpsForm.elements.method.onchange=showArvanFields;
 $('retryHTTPS').onclick=async()=>{
   const button=$('retryHTTPS');
   button.disabled=true;
@@ -167,9 +184,11 @@ httpsForm.onsubmit=async e=>{
   button.disabled=true;
   setError('httpsError');
   try{
-    const info=await api('https-configure',{domain:httpsForm.elements.domain.value});
+    const fields=httpsForm.elements;
+    const info=await api('https-configure',{domain:fields.domain.value,method:fields.method.value,zone:fields.zone.value,arvanKey:fields.arvanKey.value});
     if(!httpsDialog.open)return;
     httpsForm.elements.domain.value=info.domain;
+    httpsForm.elements.arvanKey.value='';
     showHTTPS(info);
   }catch(err){
     if(httpsDialog.open)setError('httpsError',err.message);

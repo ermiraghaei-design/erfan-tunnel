@@ -1,28 +1,98 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
+func TestArvanDNSRecordLifecycle(t *testing.T) {
+	const zone = "example.org"
+	const proof = "fixture-value"
+	const recordID = "managed-proof-01"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Apikey fake-key" {
+			t.Error("authorization header missing")
+			w.WriteHeader(401)
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/"+zone+"/dns-records":
+			var body struct {
+				Type, Name string
+				Value      map[string]string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Type != "txt" ||
+				body.Name != "_acme-challenge.panel" || body.Value["text"] != proof {
+				t.Error("unexpected TXT record")
+				w.WriteHeader(400)
+				return
+			}
+			w.WriteHeader(201)
+			io.WriteString(w, `{"data":{"id":"managed-proof-01"}}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/"+zone+"/dns-records/"+recordID:
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	dns := newArvanDNS(zone, "fake-key")
+	dns.base = server.URL + "/"
+	ctx := context.Background()
+	record, err := dns.createTXT(ctx, "_acme-challenge.panel."+zone, proof)
+	if err != nil || record.ID != recordID || record.Zone != zone {
+		t.Fatalf("create TXT: %+v %v", record, err)
+	}
+	if err := dns.remove(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dns.createTXT(ctx, "_acme-challenge.other.invalid", proof); err == nil {
+		t.Fatal("created a record outside the configured zone")
+	}
+	if err := dns.remove(ctx, arvanRecord{Zone: "other.invalid", ID: recordID}); err == nil {
+		t.Fatal("accepted a record from another zone for deletion")
+	}
+}
+
+func TestHTTPSArvanSettingsHideCredentials(t *testing.T) {
+	m := newPanelHTTPS(t.TempDir(), 14563)
+	settings := httpsSettings{Domain: "panel.example.org", Method: "dns-01", Zone: "example.org", ArvanKey: "fixture-private-api-key"}
+	if err := m.configure(settings); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(m.snapshot())
+	if err != nil || strings.Contains(string(payload), settings.ArvanKey) {
+		t.Fatal("status disclosed the API key")
+	}
+	reloaded := newPanelHTTPS(m.dir, m.port)
+	if s := reloaded.snapshot(); !s.ArvanReady || s.Zone != settings.Zone || s.Method != "dns-01" {
+		t.Fatalf("DNS settings did not survive reloading: %+v", s)
+	}
+}
+
 func TestPanelHTTPSSettings(t *testing.T) {
 	dir := t.TempDir()
 	m := newPanelHTTPS(dir, 14563)
 	const domain = "panel.example.org"
-	if err := m.configure("PANEL.Example.org."); err != nil {
+	if err := m.configure(httpsSettings{Domain: "PANEL.Example.org."}); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{"https://panel.example.org", "*.example.org", "203.0.113.1", "localhost", ".", "panel.example.org:80"} {
-		if err := m.configure(invalid); err == nil {
+		if err := m.configure(httpsSettings{Domain: invalid}); err == nil {
 			t.Errorf("accepted invalid domain %q", invalid)
 		}
 	}
@@ -70,7 +140,7 @@ func TestPanelHTTPSSettings(t *testing.T) {
 
 func TestHTTPSManualRetry(t *testing.T) {
 	m := newPanelHTTPS(t.TempDir(), 14563)
-	m.domain = "panel.example.org"
+	m.settings.Domain = "panel.example.org"
 	m.lastErr = "validation failed"
 	m.retry = time.Now().Add(time.Hour)
 	if !m.snapshot().CanRetry {
