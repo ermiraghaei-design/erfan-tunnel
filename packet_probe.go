@@ -123,7 +123,7 @@ func (p *packetProbe) echo(ctx context.Context) {
 		if !addr.IP.Equal(p.remote.IP) || n < 1056 {
 			continue
 		}
-		data := b[n-1056:]
+		data := b[n-1056 : n]
 		if !bytes.HasPrefix(data, p.secret) || !bytes.Equal(p.frame(data, false), b[:n]) {
 			continue
 		}

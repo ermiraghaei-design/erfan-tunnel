@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -14,6 +16,59 @@ import (
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
+
+func TestPacketBenchmark(t *testing.T) {
+	if os.Getenv("ERFAN_NETNS_TEST") != "yes" {
+		t.Skip("requires scripts/smoke.sh")
+	}
+	for _, kind := range []string{ipip, nestedIP, sit, gre, gre6} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			l := link{Kind: kind, Source: "192.0.2.2", Host: "192.0.2.1"}
+			guard, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(l.Source)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer guard.Close()
+			l.Port = guard.LocalAddr().(*net.UDPAddr).Port
+			nonce := random(32)
+			p, err := openPacketProbe(l, nonce)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.close()
+
+			peer := exec.CommandContext(ctx, "ip", "netns", "exec", "et-abroad", "./dist/erfan-tunnel-linux-amd64", "benchmark-peer")
+			in, err := peer.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := peer.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer.Stderr = os.Stderr
+			if err := peer.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Wait()
+			defer in.Close()
+			req := benchmarkRequest{Kind: kind, Source: l.Host, Host: l.Source, Port: l.Port, Token: nonce}
+			if err := json.NewEncoder(in).Encode(req); err != nil {
+				t.Fatal(err)
+			}
+			var ready benchmarkReady
+			if err := json.NewDecoder(out).Decode(&ready); err != nil || ready.Error != "" {
+				t.Fatalf("peer setup: %v %s", err, ready.Error)
+			}
+			var row resultRow
+			if err := p.measure(ctx, &row); err != nil || row.Success != sampleCount || row.Mbps <= 0 {
+				t.Fatalf("packet benchmark: %+v, %v", row, err)
+			}
+		})
+	}
+}
 
 func TestPrivateEcho(t *testing.T) {
 	if os.Getenv("ERFAN_ECHO_TEST") != "yes" {
