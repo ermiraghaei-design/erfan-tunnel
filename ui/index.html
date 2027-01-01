@@ -53,7 +53,7 @@
      <button id="testsTab" aria-controls="comparison">تست روش‌ها</button>
     </nav>
     <div class="bar title"><div><h1 id="pageTitle">مدیریت سرورها</h1>
-      <p class="host"><svg><use href="#server"/></svg><span id="role"></span><bdi id="ip"></bdi></p>
+      <p class="host"><svg><use href="#server"/></svg><span id="role"></span><bdi id="ip"></bdi><button class="secondary" type="button" id="openHTTPS"><svg aria-hidden="true"><use href="#lock"/></svg>دامنه و گواهی</button></p>
     </div><button id="open" class="primary"><svg><use href="#plus"/></svg><span id="actionText">افزودن سرور</span></button></div>
     <div class="overview card" id="overview">
       <div><span>تونل متصل</span><strong id="active"></strong></div>
@@ -96,6 +96,21 @@
     <footer><span dir="ltr" id="version"></span><span id="footnote"></span></footer>
  </main>
 </div>
+<dialog id="httpsDialog" aria-labelledby="httpsTitle">
+ <form id="httpsForm">
+  <div class="bar"><h2 id="httpsTitle">دامنه و گواهی پنل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <label>دامنهٔ پنل<input type="text" name="domain" dir="ltr" maxlength="253" placeholder="panel.example.com" autocomplete="off" spellcheck="false" aria-describedby="httpsHint"></label>
+  <small id="httpsHint">دامنه باید به این سرور برسد و پورت TCP ۸۰ از اینترنت در دسترس باشد. برای غیرفعال کردن گواهی دامنه، فیلد را خالی بگذارید.</small>
+  <div class="httpsSummary">
+   <strong id="httpsStatus" role="status"></strong>
+   <a id="httpsLink" dir="ltr" target="_blank" rel="noopener noreferrer" hidden></a>
+   <small id="httpsDates" hidden></small>
+   <p class="error" id="httpsIssue" hidden></p>
+  </div>
+  <p class="error" id="httpsError" role="alert"></p>
+  <div class="actions"><button type="button" class="secondary close">بستن</button><button class="primary" id="saveHTTPS">ذخیرهٔ دامنه</button></div>
+ </form>
+</dialog>
 <dialog id="passwordDialog" aria-labelledby="passwordTitle">
  <form id="passwordForm">
   <div class="bar"><h2 id="passwordTitle">تغییر رمز پنل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>

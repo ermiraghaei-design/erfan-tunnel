@@ -52,6 +52,13 @@ header{border-bottom:1px solid var(--line);background:#0b121ddd}
 header .bar{height:82px;direction:ltr}
 header button{direction:rtl}
 .accountActions{display:flex;align-items:center;gap:8px}
+.host{flex-wrap:wrap}
+#openHTTPS{padding:4px 8px;gap:5px;font-size:12px}
+#openHTTPS svg{width:14px;height:14px}
+.httpsSummary{margin-top:16px;padding:12px;border:1px solid var(--line);border-radius:11px;overflow-wrap:anywhere}
+.httpsSummary a,.httpsSummary small{display:block}
+.httpsSummary a{color:var(--mint);text-align:left}
+.httpsSummary .error{margin:4px 0 0}
 .tabs{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);margin-top:16px}
 .tabs button{border-radius:0;color:var(--gray);padding:14px 18px;border-bottom:2px solid transparent;transition:none}
 .tabs button[aria-pressed=true]{color:var(--mint);border-bottom-color:currentColor}

@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.6.6"
+	version       = "v0.6.7"
 	legacyPeer    = "v0.3.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"
@@ -279,6 +279,7 @@ func setup(args []string) error {
 		return err
 	}
 	generated := ""
+	domain := ""
 	if args[0] == "upgrade-peer" {
 		if c.Port != 0 || (c.Role != "iran" && c.Role != "abroad") {
 			return errors.New("upgrade-peer requires an installed peer without a panel")
@@ -307,6 +308,14 @@ func setup(args []string) error {
 			if err != nil {
 				return err
 			}
+			input, err := ask("Panel domain for automatic HTTPS (optional)", "", func(value string) bool {
+				_, err := panelDomain(value)
+				return err == nil
+			})
+			if err != nil {
+				return err
+			}
+			domain, _ = panelDomain(input)
 			l, e := net.Listen("tcp", ":"+strconv.Itoa(c.Port))
 			if e != nil {
 				return e
@@ -330,6 +339,12 @@ func setup(args []string) error {
 	}
 	if err = writeJSON(configFile, c); err != nil {
 		return err
+	}
+	if domain != "" {
+		if err = writeJSON(filepath.Join(state, httpsConfigName), httpsSettings{Domain: domain}); err != nil {
+			return err
+		}
+		fmt.Println("Automatic HTTPS requested for", domain)
 	}
 	if generated != "" {
 		fmt.Println("Generated password (save it now):", generated)

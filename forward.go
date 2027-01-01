@@ -81,10 +81,12 @@ func (spec *forwardSpec) parse(panelPort int) ([]socketKey, error) {
 type forwardingPath struct {
 	listen, local, remote, device string
 	usage                         *usageBook
+	https                         *panelHTTPS
 	dialTCP                       func(context.Context, string) (net.Conn, error)
 }
 type forwarder struct {
 	meter   meter
+	https   *panelHTTPS
 	tcp     *net.TCPListener
 	udp     *net.UDPConn
 	dest    string
@@ -157,6 +159,9 @@ func (path forwardingPath) bind(key socketKey) (*forwarder, error) {
 		bindDevice(&f.dialer, path.device)
 	}
 	if key.network == "tcp" {
+		if key.port == "80" {
+			f.https = path.https
+		}
 		network := "tcp"
 		if net.ParseIP(path.listen).To4() != nil {
 			network = "tcp4"
@@ -209,6 +214,13 @@ func (f *forwarder) serveTCP() {
 }
 func (f *forwarder) relayTCP(client *net.TCPConn) {
 	defer func() { client.Close(); <-tcpSlots }()
+	var stream net.Conn = client
+	if f.https != nil {
+		stream = f.https.routeHTTP01(client)
+		if stream == nil {
+			return
+		}
+	}
 	peer, err := f.dialTCP(f.ctx, f.dest)
 	if err != nil {
 		return
@@ -216,7 +228,7 @@ func (f *forwarder) relayTCP(client *net.TCPConn) {
 	defer peer.Close()
 	stop := context.AfterFunc(f.ctx, func() { client.Close(); peer.Close() })
 	defer stop()
-	relayMetered(client, peer, f.meter)
+	relayMetered(stream, peer, f.meter)
 }
 
 func relayStream(client, peer net.Conn) {

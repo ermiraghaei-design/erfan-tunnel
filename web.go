@@ -192,6 +192,26 @@ func newHandler(n *node) http.Handler {
 			fail(w, 400, err.Error())
 		}
 		switch op {
+		case "https-status", "https-configure":
+			if n.https == nil {
+				fail(w, 400, "تنظیم گواهی برای این سرویس در دسترس نیست.")
+				return
+			}
+			if op == "https-configure" {
+				var body struct{ Domain *string }
+				if !decode(w, r, &body) {
+					return
+				}
+				if body.Domain == nil {
+					fail(w, 400, "دامنه را وارد یا پاک کنید.")
+					return
+				}
+				if err := n.https.configure(*body.Domain); err != nil {
+					fail(w, 400, err.Error())
+					return
+				}
+			}
+			respond(w, 200, n.https.snapshot())
 		case "password-change":
 			a.changePassword(w, r, n, session)
 		case "logout":

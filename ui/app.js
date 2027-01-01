@@ -8,6 +8,8 @@ const protocolLabel = code => code==='both' ? 'TCP + UDP' : (code || 'tcp').toUp
 let tab, serverEdit, credentialServer;
 const credentialForm=$('credentialForm');
 const passwordDialog=$('passwordDialog'), passwordForm=$('passwordForm');
+const httpsDialog=$('httpsDialog'), httpsForm=$('httpsForm');
+let httpsPoll;
 let toggling;
 const serverForm=$('serverForm'), ssh=serverForm.elements;
 const tunnelForm=$('tunnelForm'), fields=tunnelForm.elements;
@@ -40,6 +42,8 @@ function showLogin(message='') {
   $('removeDialog').close();
   passwordDialog.close();
   passwordForm.reset();
+  httpsDialog.close();
+  clearInterval(httpsPoll);
   $('links').replaceChildren();
   $('password').value = '';
   $('password').type = 'password';
@@ -106,6 +110,56 @@ passwordForm.onsubmit=async e=>{
   }catch(err){
     if(passwordDialog.open)setError('passwordError',err.message);
   }finally{controls.forEach(el=>el.disabled=false);}
+};
+
+function showHTTPS(info){
+  const statuses={disabled:'گواهی عمومی تنظیم نشده',pending:'در صف صدور گواهی',issuing:'صدور یا تمدید در جریان است',active:'گواهی فعال است',failed:'صدور گواهی ناموفق بود'};
+  setError('httpsStatus',statuses[info.status] || '');
+  const link=$('httpsLink');
+  if(info.url){link.href=info.url;link.textContent=info.url;}
+  visible(link,!!info.url);
+  const dates=[];
+  if(info.expires)dates.push('اعتبار تا '+new Date(info.expires).toLocaleDateString('fa-IR'));
+  if(info.nextCheck)dates.push((info.error?'تلاش بعدی ':'زمان بررسی تمدید ')+new Date(info.nextCheck).toLocaleString('fa-IR'));
+  setError('httpsDates',dates.join(' · '));
+  visible($('httpsDates'),dates.length>0);
+  setError('httpsIssue',info.error || '');
+  visible($('httpsIssue'),!!info.error);
+}
+async function refreshHTTPS(populate=false){
+  try{
+    const info=await api('https-status');
+    if(!httpsDialog.open)return;
+    if(populate)httpsForm.elements.domain.value=info.domain;
+    showHTTPS(info);
+  }catch(err){
+    if(httpsDialog.open)setError('httpsError',err.message);
+  }
+}
+$('openHTTPS').onclick=async()=>{
+  httpsForm.reset();
+  setError('httpsError');
+  showHTTPS({status:''});
+  $('saveHTTPS').disabled=true;
+  httpsDialog.showModal();
+  await refreshHTTPS(true);
+  $('saveHTTPS').disabled=false;
+  if(httpsDialog.open)httpsPoll=setInterval(()=>refreshHTTPS(),3000);
+};
+httpsDialog.onclose=()=>clearInterval(httpsPoll);
+httpsForm.onsubmit=async e=>{
+  e.preventDefault();
+  const button=$('saveHTTPS');
+  button.disabled=true;
+  setError('httpsError');
+  try{
+    const info=await api('https-configure',{domain:httpsForm.elements.domain.value});
+    if(!httpsDialog.open)return;
+    httpsForm.elements.domain.value=info.domain;
+    showHTTPS(info);
+  }catch(err){
+    if(httpsDialog.open)setError('httpsError',err.message);
+  }finally{button.disabled=false;}
 };
 
 function size(n) {

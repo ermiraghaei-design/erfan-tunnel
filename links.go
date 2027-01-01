@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -68,6 +69,7 @@ type status struct {
 }
 type node struct {
 	usage         *usageBook
+	https         *panelHTTPS
 	tests         testState
 	c             config
 	dir           string
@@ -190,7 +192,7 @@ func (n *node) applyForwards(s storedLink, persist bool) error {
 	}
 	if n.c.Role == "iran" && !s.Disabled {
 		local, remote := s.ips("iran")
-		path := forwardingPath{local: local, remote: remote, device: n.device(s.link), usage: n.usage}
+		path := forwardingPath{local: local, remote: remote, device: n.device(s.link), usage: n.usage, https: n.https}
 		group, err := n.forwards[s.ID].replace(path, keys, save)
 		if err != nil {
 			return err
@@ -483,6 +485,7 @@ func (n *node) stopLinks() {
 func serve(c config) error {
 	n := newNode(c)
 	if c.Port != 0 {
+		n.https = newPanelHTTPS(n.dir, c.Port)
 		if err := n.usage.load(n.dir); err != nil {
 			return err
 		}
@@ -528,7 +531,11 @@ func serve(c config) error {
 			return err
 		}
 		server = &http.Server{Handler: newHandler(n), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 4 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-		listener, err = tls.Listen("tcp", fmt.Sprintf(":%d", c.Port), &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13})
+		tlsConfig := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}
+		tlsConfig.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return n.https.certificateFor(hello, &pair)
+		}
+		listener, err = tls.Listen("tcp", fmt.Sprintf(":%d", c.Port), tlsConfig)
 		if err != nil {
 			return err
 		}
@@ -555,6 +562,12 @@ func serve(c config) error {
 	failure := make(chan error, 1)
 	if server != nil {
 		go func() { failure <- server.Serve(listener) }()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go n.https.maintain(ctx, func() bool {
+			protocol := n.forwardedPorts()[80]
+			return protocol == "tcp" || protocol == "both"
+		})
 	}
 	select {
 	case <-stop:

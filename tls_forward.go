@@ -176,7 +176,7 @@ func (n *node) applyTLS(t *tlsForward, cfg tlsLinkConfig, persist bool) error {
 	}
 	switch {
 	case n.c.Role == "iran":
-		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dialData, usage: n.usage}
+		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dialData, usage: n.usage, https: n.https}
 		group, err := t.ports.replace(path, keys, save)
 		if err != nil {
 			if t.cancel == nil && t.listener != nil {

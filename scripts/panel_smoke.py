@@ -33,7 +33,8 @@ def expect(pattern):
 
 
 for prompt, value in [(b"Abroad.*: ", b"2"), (b"IPv6.*: ", b"192.0.2.1"),
-                      (b"14563.*: ", b""), (b"admin.*: ", b""), (b"generate.*: ", b"")]:
+                      (b"14563.*: ", b""), (b"admin.*: ", b""), (b"generate.*: ", b""),
+                      (b"Panel domain.*: ", b"")]:
     expect(prompt)
     time.sleep(0.06)
     os.write(fd, value + b"\n")
