@@ -141,6 +141,10 @@ func newHandler(n *node) http.Handler {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(r.URL.Path, "/sub/") {
+			n.serveSubscription(w, r)
+			return
+		}
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'")
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -176,15 +180,24 @@ func newHandler(n *node) http.Handler {
 			respond(w, 200, struct{}{})
 		case "state":
 			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "servers": n.catalog(session), "links": n.snapshot()})
-		case "compare":
-			select {
-			case n.measuring <- struct{}{}:
-				defer func() { <-n.measuring }()
-			default:
-				fail(w, 409, "آزمایش در جریان است.")
+		case "traffic":
+			respond(w, 200, n.trafficSnapshot())
+		case "group-save", "group-remove":
+			var body groupInput
+			if !decode(w, r, &body) {
 				return
 			}
-			respond(w, 200, map[string]any{"rows": n.compare(r.Context()), "at": time.Now().Unix()})
+			allowed := map[int]bool{}
+			for p := range n.forwardedPorts() {
+				allowed[p] = true
+			}
+			if err := n.usage.saveGroup(body, op == "group-remove", allowed); err != nil {
+				mutationError(err)
+				return
+			}
+			respond(w, 200, n.trafficSnapshot())
+		case "compare", "test-status", "test-cancel":
+			n.testHandler(w, r, op, session)
 		case "ports", "ssh-forward-enabled", "tls-forward-enabled", "local-enabled", "fingerprint", "server-save", "server-remove", "ssh-remember", "ssh-forget", "tunnels":
 			select {
 			case n.pending <- struct{}{}:

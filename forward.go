@@ -80,9 +80,11 @@ func (spec *forwardSpec) parse(panelPort int) ([]socketKey, error) {
 
 type forwardingPath struct {
 	listen, local, remote, device string
+	usage                         *usageBook
 	dialTCP                       func(context.Context, string) (net.Conn, error)
 }
 type forwarder struct {
+	meter   meter
 	tcp     *net.TCPListener
 	udp     *net.UDPConn
 	dest    string
@@ -148,6 +150,8 @@ func (old forwards) replace(path forwardingPath, keys []socketKey, save func() e
 func (path forwardingPath) bind(key socketKey) (*forwarder, error) {
 	addr := net.JoinHostPort(path.listen, key.port)
 	f := &forwarder{dest: net.JoinHostPort(path.remote, key.port)}
+	f.meter.port, _ = strconv.Atoi(key.port)
+	f.meter.book = path.usage
 	f.dialer.Timeout = 10 * time.Second
 	if path.device != "" {
 		bindDevice(&f.dialer, path.device)
@@ -212,12 +216,20 @@ func (f *forwarder) relayTCP(client *net.TCPConn) {
 	defer peer.Close()
 	stop := context.AfterFunc(f.ctx, func() { client.Close(); peer.Close() })
 	defer stop()
-	relayStream(client, peer)
+	relayMetered(client, peer, f.meter)
 }
 
 func relayStream(client, peer net.Conn) {
-	pipe := func(dst, src net.Conn) {
-		if _, err := io.Copy(dst, src); err != nil {
+	relayMetered(client, peer, meter{})
+}
+
+func relayMetered(client, peer net.Conn, usage meter) {
+	pipe := func(dst, src net.Conn, upload bool) {
+		var sink io.Writer = dst
+		if usage.book != nil {
+			sink = measuredWriter{meter: usage, upload: upload, dst: dst}
+		}
+		if _, err := io.Copy(sink, src); err != nil {
 			dst.Close()
 			src.Close()
 			return
@@ -229,8 +241,8 @@ func relayStream(client, peer net.Conn) {
 		}
 	}
 	done := make(chan struct{})
-	go func() { pipe(peer, client); close(done) }()
-	pipe(client, peer)
+	go func() { pipe(peer, client, true); close(done) }()
+	pipe(client, peer, false)
 	<-done
 }
 
@@ -283,14 +295,14 @@ func (f *forwarder) serveUDP() {
 					if e != nil {
 						return
 					}
-					if _, e = f.udp.WriteToUDPAddrPort(reply[:size], addr); e != nil {
+					if _, e = f.meter.write(reply[:size], false, true, func(data []byte) (int, error) { return f.udp.WriteToUDPAddrPort(data, addr) }); e != nil {
 						return
 					}
 				}
 			}()
 		}
 		peer.SetReadDeadline(time.Now().Add(udpIdle))
-		if _, err = peer.Write(buf[:n]); err != nil {
+		if _, err = f.meter.write(buf[:n], true, true, peer.Write); err != nil {
 			peer.Close()
 		}
 	}

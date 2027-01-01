@@ -135,6 +135,38 @@ func localStats(st *status, name string) {
 	st.Sent = int64(dev.Attrs().Statistics.TxBytes)
 }
 
+// Count each default-route interface once, excluding tunnel and bridge totals.
+func serverTraffic() *traffic {
+	routes, err := netlink.RouteList(nil, netlink.FAMILY_ALL)
+	if err != nil {
+		return nil
+	}
+	seen := map[int]bool{}
+	var total traffic
+	for _, r := range routes {
+		if r.Dst != nil {
+			bits, _ := r.Dst.Mask.Size()
+			if bits != 0 {
+				continue
+			}
+		}
+		if r.LinkIndex <= 0 || seen[r.LinkIndex] {
+			continue
+		}
+		dev, err := netlink.LinkByIndex(r.LinkIndex)
+		if err != nil || dev.Attrs().Statistics == nil {
+			continue
+		}
+		seen[r.LinkIndex] = true
+		total.Upload += int64(dev.Attrs().Statistics.TxBytes)
+		total.Download += int64(dev.Attrs().Statistics.RxBytes)
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	return &total
+}
+
 func down(l storedLink) error {
 	iface, err := netlink.LinkByName(l.dev())
 	if err != nil {
@@ -250,4 +282,30 @@ func stats(st *status) {
 	}
 	st.Sent = p.TransmitBytes
 	st.Received = p.ReceiveBytes
+}
+func wirePort(id string) (int, error) {
+	wc, err := wgctrl.New()
+	if err != nil {
+		return 0, err
+	}
+	defer wc.Close()
+	d, err := wc.Device(id)
+	if err != nil {
+		return 0, err
+	}
+	return d.ListenPort, nil
+}
+func updateWirePeer(s storedLink, key string) error {
+	wc, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer wc.Close()
+	pub, err := wgtypes.ParseKey(key)
+	if err != nil {
+		return err
+	}
+	_, remote := s.ips("iran")
+	_, ip, _ := net.ParseCIDR(remote + "/32")
+	return wc.ConfigureDevice(s.dev(), wgtypes.Config{ReplacePeers: true, Peers: []wgtypes.PeerConfig{{PublicKey: pub, AllowedIPs: []net.IPNet{*ip}}}})
 }

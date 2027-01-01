@@ -28,6 +28,7 @@ function showLogin() {
   state = null;
   pending = null;
   metrics.clear();
+  resetDashboard();
   $('compareRows').replaceChildren();
   $('compareStatus').textContent='نتیجه بر اساس وضعیت فعلی اتصال‌هاست.';
   tab=null;
@@ -199,28 +200,36 @@ function switchTab(next) {
 }
 $('serversTab').onclick=$('goServers').onclick=()=>switchTab('servers');
 $('tunnelsTab').onclick=()=>switchTab('tunnels');
+$('homeTab').onclick=()=>switchTab('home');
+$('testsTab').onclick=()=>switchTab('tests');
 
 function render() {
   if (!state) return;
   const {ip,links,role,version,servers}=state;
-  tab ||= links.length?'tunnels':'servers';
+  tab ||= 'home';
   const serverPage=tab==='servers';
+  const tunnelPage=tab==='tunnels';
+  const management=serverPage || tunnelPage;
   const available=servers.some(s=>s.fingerprint);
-  $('serversTab').setAttribute('aria-pressed',String(serverPage));
-  $('tunnelsTab').setAttribute('aria-pressed',String(!serverPage));
+  for(const key of ['home','servers','tunnels','tests'])$(key+'Tab').setAttribute('aria-pressed',String(tab===key));
   $('serverCount').textContent=fa(servers.length);
   $('linkCount').textContent=fa(links.length);
-  $('pageTitle').textContent=serverPage?'مدیریت سرورها':'مدیریت تونل‌ها';
+  $('pageTitle').textContent={home:'مصرف ترافیک',servers:'مدیریت سرورها',tunnels:'مدیریت تونل‌ها',tests:'تست روش‌های اتصال'}[tab];
+  visible($('open'),management);
   $('actionText').textContent=serverPage?'افزودن سرور':'ساخت تونل';
   $('open').disabled=!serverPage && !available;
   $('listTitle').textContent=serverPage?'سرورهای ثبت‌شده':'تونل‌های من';
   $('emptyTitle').textContent=serverPage?'هنوز سروری ثبت نکرده‌اید':'هنوز تونلی نساخته‌اید';
   $('footnote').textContent=serverPage?'هر سرور می‌تواند چند تونل داشته باشد.':'آمار ترافیک از آخرین راه‌اندازی هر تونل';
   visible($('serverList'),serverPage);
-  visible($('overview'),!serverPage);
-  visible($('links'),!serverPage);
-  visible($('comparison'),!serverPage && links.length>0);
-  visible($('goServers'),!serverPage && !available);
+  visible($('overview'),tunnelPage);
+  visible($('links'),tunnelPage);
+  visible($('listHeader'),management);
+  visible($('home'),tab==='home');
+  visible($('comparison'),tab==='tests');
+  visible($('goServers'),tunnelPage && !available);
+  if(tab==='home' || tab==='tests')refreshDashboard();
+  if(!management)$('footnote').textContent='';
   renderServers();
   const iran=role==='iran';
   $('role').textContent='سرور '+(iran?'ایران':'خارج');
@@ -231,7 +240,7 @@ function render() {
   $('tx').textContent=size(links.reduce((n,l)=>n+l.sent,0));
   $('emptyText').textContent=serverPage ? 'سرور '+(iran?'خارج':'ایران')+' را با IP و مشخصات SSH ثبت کنید.' :
     available?'برای ساخت تونل، یکی از سرورهای ثبت‌شده را انتخاب کنید.':'ابتدا در بخش سرورها یک سرور ثبت یا تأیید کنید.';
-  visible($('empty'),serverPage?!servers.length:!links.length);
+  visible($('empty'),management && (serverPage?!servers.length:!links.length));
   for(const el of Array.from($('links').children)){
     if (!links.some(l=>'link-'+l.id===el.id)) el.remove();
   }
@@ -264,42 +273,6 @@ async function testLink(id) {
   catch(err){ metrics.set(id,{error:err.message}); }
   finally { running=null; render(); await refresh(); }
 }
-$('compare').onclick=async()=>{
-  const btn=$('compare'), output=$('compareRows'), status=$('compareStatus');
-  const current=epoch;
-  btn.disabled=true;
-  output.replaceChildren();
-  status.textContent='در حال سنجش… ممکن است تا حدود دو دقیقه طول بکشد.';
-  try{
-    const report=await api('compare');
-    if(current!==epoch)return;
-    status.textContent='زمان سنجش '+new Date(report.at*1000).toLocaleTimeString('fa-IR')+' · رتبه‌بندی هر گروه جداست.';
-    for(const group of ['network','stream']){
-      const rows=report.rows.filter(r=>r.group===group);
-      if(!rows.length)continue;
-      const heading=document.createElement('h3');
-      heading.className='compareGroup';
-      heading.textContent=group==='network'?'تونل‌های شبکه · افت بسته، تأخیر، سپس سرعت':'تونل‌های TCP · تعداد اتصال موفق، سپس زمان اتصال';
-      output.append(heading);
-      let rank=0;
-      for(const row of rows){
-        const item=document.createElement('div'), name=document.createElement('strong'), detail=document.createElement('small');
-        item.className='compareRow';
-        const valid=!row.error;
-        if(valid)rank++;
-        name.textContent=(valid && rank===1?'بهترین در این گروه · ':'')+row.name+' · '+(localKinds[row.kind] || streamKinds[row.kind] || row.kind);
-        const m=row.measurement;
-        detail.textContent=m ?
-          'افت '+fa(m.lost*12.5)+'٪ · تأخیر '+fa(Math.round(m.rtt))+' ms · دانلود '+(m.mbps?fa(Math.round(m.mbps*10)/10)+' Mbps':'سنجیده نشد') :
-          row.error || fa(row.successes)+' از '+fa(row.attempts)+' اتصال موفق · '+fa(Math.round(row.connectMs))+' ms';
-        detail.textContent+=' · '+(row.ports?'TCP/UDP طبق تنظیم تونل · '+row.ports:'بدون پورت فوروارد');
-        item.append(name,detail);
-        output.append(item);
-      }
-    }
-  }catch(err){if(current===epoch)status.textContent=err.message;}
-  finally{btn.disabled=false;}
-};
 async function toggleTunnel(id) {
   const l=state.links.find(link=>link.id===id);
   if(!(isTCP(l)||isLocal(l)) || toggling) return;

@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.5.2"
+	version       = "v0.6.0"
 	legacyPeer    = "v0.3.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"
@@ -353,6 +353,8 @@ func execute(args []string) error {
 		case "version":
 			fmt.Println(version)
 			return nil
+		case "benchmark-peer":
+			return benchmarkPeer()
 		case "setup", "setup-peer", "upgrade-peer":
 			return setup(args)
 		case "enroll", "remove":

@@ -31,6 +31,7 @@ type sshForwardConfig struct {
 }
 
 type sshForward struct {
+	usage    *usageBook
 	id       string
 	mu       sync.Mutex
 	config   sshForwardConfig
@@ -72,7 +73,7 @@ func (n *node) loadSSHForward() (*sshForward, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse SSH forwarding key: %w", err)
 	}
-	t := &sshForward{id: c.ID, config: c, file: path, remote: net.JoinHostPort(addr.String(), strconv.Itoa(c.SSHPort))}
+	t := &sshForward{id: c.ID, config: c, file: path, remote: net.JoinHostPort(addr.String(), strconv.Itoa(c.SSHPort)), usage: n.usage}
 	t.identity = ssh.ClientConfig{
 		User: c.User,
 		Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
@@ -124,7 +125,7 @@ func (t *sshForward) apply(spec forwardSpec, enabled bool, panelPort int, persis
 	}
 	if enabled {
 		// IPv4 ingress remains local to the panel host. The SSH hop is IPv6.
-		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dial}
+		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dial, usage: t.usage}
 		group, err := t.ports.replace(path, keys, save)
 		if err != nil {
 			return err

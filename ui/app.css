@@ -157,3 +157,49 @@ code{display:block;background:var(--bg);border:1px solid var(--line);padding:12p
  .signin,dialog{padding:24px 20px}input{font-size:16px}footer{font-size:11px}
 }
 @media(max-width:380px){.listhead{flex-wrap:wrap}.overview strong{font-size:16px}.bottom small{display:none}}
+.summary,#groups,#compareRows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.summary>div,.customerCard,.customerPage section{padding:20px}
+.summary strong{font-size:24px;display:block;margin:6px 0}
+.summary small,.customerCard small{display:block}
+.customerPage{max-width:560px;margin:12vh auto}
+.customerPage .summary>div{padding:12px 0}
+.customerPage h1,.customerCard h2{overflow-wrap:anywhere}
+.customerCard .actions{margin-top:12px;justify-content:space-between}
+.customerCard a{color:var(--mint)}
+progress{display:block;width:100%;margin:12px 0;height:9px;accent-color:var(--mint);border:none;background:#223344;border-radius:8px;overflow:hidden}
+progress::-webkit-progress-bar{background:#223344}
+progress::-webkit-progress-value{background:var(--mint)}
+.portTable{overflow-x:auto}
+.portTable table{border-collapse:collapse;width:100%;text-align:right;font-size:14px}
+.portTable th,.portTable td{padding:12px;white-space:nowrap;border-bottom:1px solid var(--line)}
+.portTable th{font-size:13px;color:var(--gray)}
+.portTable td:nth-child(2){white-space:normal;overflow-wrap:anywhere;min-width:100px}
+.portTable td:nth-child(n+3){direction:ltr}
+#groupPorts{margin-top:18px}
+#portPicker{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+#portPicker label{margin:0;padding:7px;border-radius:8px;background:var(--bg);cursor:pointer}
+#benchForm{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+#benchForm label{margin:0;flex:1;min-width:220px}
+#benchForm select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);margin-top:8px}
+#winner{color:var(--mint);font-size:16px;font-weight:650}
+.scoreLegend{color:var(--gray);font-size:13px;margin:14px 0}
+.compareRow .bar{gap:5px}
+.compareRow .bar small{white-space:nowrap}
+.scoreChart{display:flex;align-items:center;gap:10px}
+.scoreChart b{min-width:34px;text-align:left}
+.compareRow.partial progress::-webkit-progress-value{background:#f2c56a}
+.compareRow.failed small{color:var(--red)}
+.compareRow.running{color:var(--mint)}
+.compareRow.running progress::-webkit-progress-bar{background:linear-gradient(90deg,#223344,#3a7a78,#223344);background-size:200% 100%;animation:bench-pulse 1.5s linear infinite}
+@keyframes bench-pulse{to{background-position:200% 0}}
+@media(max-width:680px){
+ .tabs{gap:0;flex-wrap:wrap}
+ .tabs button{flex:1 1 auto;padding:10px 6px;font-size:13px;gap:4px}
+ .tabs svg,.tabs span{display:none}
+ .summary,#groups,#compareRows{grid-template-columns:1fr}
+ .customerPage .summary{grid-template-columns:1fr 1fr}
+ .customerPage .summary strong{font-size:18px}
+ .summary>div,.customerCard{padding:16px}
+ #benchForm .actions{width:100%}
+ #portPicker{grid-template-columns:repeat(2,1fr)}
+}

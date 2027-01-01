@@ -7,6 +7,10 @@ import (
 	"net"
 )
 
+func serverTraffic() *traffic                 { return nil }
+func wirePort(string) (int, error)            { return 0, errUnsupported }
+func updateWirePeer(storedLink, string) error { return errUnsupported }
+
 func bindDevice(*net.Dialer, string) {}
 
 func up(storedLink, string) error                          { return errors.New("Linux required") }

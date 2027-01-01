@@ -304,7 +304,7 @@ func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.
 		}
 	}
 	current, err := runRemote(conn, s.prefix()+binary+" version", nil)
-	if err != nil || current != version && current != "v0.5.1" && current != legacyPeer && current != "v0.4.0" {
+	if err != nil || current != version && current != "v0.5.2" && current != "v0.5.1" && current != legacyPeer && current != "v0.4.0" {
 		conn.Close()
 		if pending != nil && err != nil {
 			return nil, needLogin

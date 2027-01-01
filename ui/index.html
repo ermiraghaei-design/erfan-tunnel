@@ -7,6 +7,7 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/app.css">
   <script defer src="/app.js"></script>
+  <script defer src="/dashboard.js"></script>
 </head>
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
@@ -42,8 +43,10 @@
  </div></header>
  <main class="wrap">
     <nav class="tabs" aria-label="مدیریت اتصال‌ها">
+     <button id="homeTab" aria-controls="home">خانه</button>
      <button id="serversTab" aria-controls="serverList"><svg><use href="#server"/></svg>سرورها <span id="serverCount"></span></button>
      <button id="tunnelsTab" aria-controls="links"><svg><use href="#activity"/></svg>تونل‌ها <span id="linkCount"></span></button>
+     <button id="testsTab" aria-controls="comparison">تست روش‌ها</button>
     </nav>
     <div class="bar title"><div><h1 id="pageTitle">مدیریت سرورها</h1>
       <p class="host"><svg><use href="#server"/></svg><span id="role"></span><bdi id="ip"></bdi></p>
@@ -54,12 +57,29 @@
       <div><span>کل ارسال</span><strong id="tx" dir="ltr"></strong></div>
     </div>
     <p class="error" id="notice" role="alert"></p>
+    <section id="home" hidden>
+     <div class="summary">
+      <div class="card"><small>کل ترافیک سرور از زمان روشن شدن</small><strong id="serverTraffic" dir="ltr"></strong><small id="serverSplit"></small></div>
+      <div class="card"><small>مجموع ترافیک پورت‌های فوروارد</small><strong id="portsTraffic" dir="ltr"></strong><small id="portsSince"></small></div>
+     </div>
+     <div class="bar listhead"><h2>گروه‌های مشتریان</h2><button id="newGroup" class="primary">گروه جدید</button></div>
+     <div id="groups"></div>
+     <div class="bar listhead"><h2>مصرف هر پورت</h2><small>حجم دادهٔ عبوری در هر دو جهت</small></div>
+     <div class="card portTable"><table><thead><tr><th>پورت</th><th>گروه</th><th>ارسال</th><th>دریافت</th><th>مجموع</th></tr></thead><tbody id="portRows"></tbody></table></div>
+    </section>
     <section class="card comparison" id="comparison" hidden>
-     <div class="bar"><h2>مقایسهٔ تونل‌ها</h2><button class="secondary" id="compare">اجرای تست</button></div>
-     <small id="compareStatus" role="status">نتیجه بر اساس وضعیت فعلی اتصال‌هاست.</small>
+     <form id="benchForm">
+      <label>سرور مقابل<select id="benchServer" required></select></label>
+      <label id="benchPassword" hidden>رمز SSH<input id="benchSecret" type="password" dir="ltr" autocomplete="off"></label>
+      <div class="actions"><button class="primary" id="compare">اجرای تست همهٔ روش‌ها</button><button type="button" class="secondary" id="cancelTest" hidden>توقف</button></div>
+     </form>
+     <small id="compareStatus" role="status">پورت آزمایشی به‌صورت خودکار انتخاب می‌شود.</small>
+     <progress id="testProgress" hidden></progress>
+     <p id="winner" hidden></p>
+     <div class="scoreLegend">امتیاز از ۱۰۰ · ۶۰ پاسخ موفق، ۲۵ تأخیر، ۱۵ سرعت رفت‌وبرگشت</div>
      <div id="compareRows"></div>
     </section>
-    <div class="bar listhead"><h2 id="listTitle">سرورهای ثبت‌شده</h2><small id="sync"></small></div>
+    <div class="bar listhead" id="listHeader"><h2 id="listTitle">سرورهای ثبت‌شده</h2><small id="sync"></small></div>
     <div class="card empty" id="empty">
       <div class="illustration" aria-hidden="true"><div><svg><use href="#server"/></svg></div><i></i><img src="/mark.svg" alt=""><i></i><div><svg><use href="#server"/></svg></div></div>
       <h2 id="emptyTitle">هنوز سروری ثبت نکرده‌اید</h2>
@@ -71,6 +91,18 @@
     <footer><span dir="ltr" id="version"></span><span id="footnote"></span></footer>
  </main>
 </div>
+<dialog id="groupDialog">
+ <form id="groupForm">
+  <div class="bar"><h2 id="groupTitle">گروه جدید</h2><button type="button" class="icon close" aria-label="بستن">×</button></div>
+  <label>نام گروه<input id="groupName" required maxlength="64" placeholder="مثلاً آقای عرفان"></label>
+  <label>سقف مجموع ترافیک به گیگابایت<input id="groupLimit" required type="number" dir="ltr" value="0" min="0" max="9000000" step="any"></label>
+  <small>صفر یعنی نامحدود. مصرف گروه از زمان تخصیص پورت‌ها حساب می‌شود.</small>
+  <fieldset id="groupPorts"><legend>پورت‌های این گروه</legend><div id="portPicker"></div></fieldset>
+  <label class="agree" id="rotateRow" hidden><input type="checkbox" id="rotateLink">ساخت لینک جدید و لغو لینک قبلی</label>
+  <p class="error" id="groupError" role="alert"></p>
+  <div class="actions"><button class="primary" id="saveGroup">ذخیرهٔ گروه</button><button type="button" id="deleteGroup" class="danger" hidden>حذف گروه</button></div>
+ </form>
+</dialog>
 <dialog id="serverDialog">
  <form id="serverForm">
   <div class="bar"><h2 id="addTitle"></h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>

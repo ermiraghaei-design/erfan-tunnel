@@ -67,6 +67,8 @@ type status struct {
 	Underlay     string `json:"underlay,omitempty"`
 }
 type node struct {
+	usage         *usageBook
+	tests         testState
 	c             config
 	dir           string
 	mu            sync.Mutex
@@ -85,7 +87,8 @@ type node struct {
 
 func newNode(c config) *node {
 	return &node{
-		c: c, dir: state, links: make(map[string]storedLink), probes: make(map[string]*probe),
+		usage: newUsageBook(),
+		c:     c, dir: state, links: make(map[string]storedLink), probes: make(map[string]*probe),
 		servers: make(map[string]serverRecord), logins: make(map[string]*pendingLogin),
 		issues: make(map[string]string), forwards: make(map[string]forwards),
 		forwardIssues: make(map[string]string), pending: make(chan struct{}, 1), measuring: make(chan struct{}, 1),
@@ -187,7 +190,7 @@ func (n *node) applyForwards(s storedLink, persist bool) error {
 	}
 	if n.c.Role == "iran" && !s.Disabled {
 		local, remote := s.ips("iran")
-		path := forwardingPath{local: local, remote: remote, device: n.device(s.link)}
+		path := forwardingPath{local: local, remote: remote, device: n.device(s.link), usage: n.usage}
 		group, err := n.forwards[s.ID].replace(path, keys, save)
 		if err != nil {
 			return err
@@ -387,6 +390,11 @@ func (n *node) accept(req request) response {
 			return response{Error: err.Error()}
 		}
 		return response{PublicKey: string(data)}
+	case "benchmark-report":
+		if n.c.Port == 0 {
+			return response{Error: "panel required"}
+		}
+		return response{PublicKey: n.reportJSON()}
 	case "ssh-remember", "ssh-check":
 		if n.c.Port == 0 || req.Credential == nil {
 			return response{Error: "panel required"}
@@ -474,6 +482,32 @@ func (n *node) stopLinks() {
 }
 func serve(c config) error {
 	n := newNode(c)
+	if c.Port != 0 {
+		if err := n.usage.load(n.dir); err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		go func() {
+			tick := time.NewTicker(5 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					if err := n.usage.flush(); err != nil {
+						log.Print("traffic: ", err)
+					}
+				}
+			}
+		}()
+		defer func() {
+			close(done)
+			if err := n.usage.flush(); err != nil {
+				log.Print("traffic: ", err)
+			}
+		}()
+	}
 	if err := n.restore(); err != nil {
 		return err
 	}

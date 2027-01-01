@@ -38,6 +38,7 @@ type tlsLinkConfig struct {
 }
 
 type tlsForward struct {
+	testOnly bool
 	config   tlsLinkConfig
 	identity *tls.Config
 	ports    forwards
@@ -175,7 +176,7 @@ func (n *node) applyTLS(t *tlsForward, cfg tlsLinkConfig, persist bool) error {
 	}
 	switch {
 	case n.c.Role == "iran":
-		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dialData}
+		path := forwardingPath{listen: "0.0.0.0", remote: "127.0.0.1", dialTCP: t.dialData, usage: n.usage}
 		group, err := t.ports.replace(path, keys, save)
 		if err != nil {
 			if t.cancel == nil && t.listener != nil {
@@ -369,6 +370,15 @@ func (t *tlsForward) receive(ctx context.Context, c net.Conn, panelPort int) {
 		return
 	}
 	port := int(wirebinary.BigEndian.Uint16(header[:]))
+	if t.testOnly {
+		if port != 0 {
+			return
+		}
+		if _, err := c.Write([]byte{1}); err == nil {
+			io.Copy(c, io.LimitReader(c, 80<<10))
+		}
+		return
+	}
 	if port == 0 {
 		c.Write([]byte{1})
 		return
