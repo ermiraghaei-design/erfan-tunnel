@@ -7,6 +7,7 @@ const preset = '85,80,8080,2095,8880,2052,8443,443,2086,2087,2053,2020,2082,2054
 const protocolLabel = code => code==='both' ? 'TCP + UDP' : (code || 'tcp').toUpperCase();
 let tab, serverEdit, credentialServer;
 const credentialForm=$('credentialForm');
+const passwordDialog=$('passwordDialog'), passwordForm=$('passwordForm');
 let toggling;
 const serverForm=$('serverForm'), ssh=serverForm.elements;
 const tunnelForm=$('tunnelForm'), fields=tunnelForm.elements;
@@ -23,7 +24,7 @@ for (let i=0; i<42; i++) {
   $('waves').append(path);
 }
 
-function showLogin() {
+function showLogin(message='') {
   epoch++;
   state = null;
   pending = null;
@@ -37,9 +38,13 @@ function showLogin() {
   $('tunnelDialog').close();
   $('serverList').replaceChildren();
   $('removeDialog').close();
+  passwordDialog.close();
+  passwordForm.reset();
   $('links').replaceChildren();
   $('password').value = '';
   $('password').type = 'password';
+  setError('authStatus',message);
+  setError('authError');
   visible($('dash'),false);
   visible($('login'),true);
 }
@@ -78,6 +83,29 @@ $('reveal').onclick = () => {
 $('logout').onclick = async () => {
   try { await api('logout'); showLogin(); }
   catch(err) { setError('notice',err.message); }
+};
+
+$('changePassword').onclick=()=>{
+  passwordForm.reset();
+  setError('passwordError');
+  passwordDialog.showModal();
+};
+passwordDialog.onclose=()=>passwordForm.reset();
+passwordDialog.oncancel=e=>{if($('savePassword').disabled)e.preventDefault();};
+passwordForm.onsubmit=async e=>{
+  e.preventDefault();
+  const {currentPassword,newPassword,confirmPassword}=passwordForm.elements;
+  const body={current:currentPassword.value,new:newPassword.value,confirm:confirmPassword.value};
+  if(body.new!==body.confirm){setError('passwordError','رمز جدید و تکرار آن یکسان نیستند.');return;}
+  setError('passwordError');
+  const controls=passwordForm.querySelectorAll('input,button');
+  controls.forEach(el=>el.disabled=true);
+  try{
+    await api('password-change',body);
+    showLogin('رمز پنل تغییر کرد. با رمز جدید وارد شوید.');
+  }catch(err){
+    if(passwordDialog.open)setError('passwordError',err.message);
+  }finally{controls.forEach(el=>el.disabled=false);}
 };
 
 function size(n) {

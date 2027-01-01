@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -188,7 +189,7 @@ func (n *node) logout(session string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for id, login := range n.logins {
-		if login.session == session {
+		if session == "" || login.session == session {
 			n.dropLogin(id)
 		}
 	}
@@ -268,6 +269,17 @@ func (n *node) server(id string) (serverRecord, error) {
 
 var needLogin = errors.New("برای ادامه رمز SSH سرور انتخابی را وارد کنید.")
 
+var peerPatchVersion = regexp.MustCompile(`^v0\.6\.(0|[1-9][0-9]*)$`)
+
+func compatiblePeerVersion(peer string) bool {
+	switch peer {
+	case version, "v0.5.2", "v0.5.1", legacyPeer, "v0.4.0":
+		return true
+	default:
+		return peerPatchVersion.MatchString(peer)
+	}
+}
+
 func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.Client, error) {
 	n.mu.Lock()
 	pending := n.logins[s.ID]
@@ -304,7 +316,7 @@ func (n *node) serverConnection(s serverRecord, session, password string) (*ssh.
 		}
 	}
 	current, err := runRemote(conn, s.prefix()+binary+" version", nil)
-	if err != nil || current != version && current != "v0.5.2" && current != "v0.5.1" && current != legacyPeer && current != "v0.4.0" {
+	if err != nil || !compatiblePeerVersion(current) {
 		conn.Close()
 		if pending != nil && err != nil {
 			return nil, needLogin

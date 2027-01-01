@@ -19,10 +19,12 @@ import (
 var assets embed.FS
 
 type authState struct {
-	mu       sync.Mutex
-	sessions map[string]time.Time
-	failures map[string][]time.Time
-	slots    chan struct{}
+	mu           sync.Mutex
+	credentialMu sync.RWMutex
+	credentials  panelCredentials
+	sessions     map[string]time.Time
+	failures     map[string][]time.Time
+	slots        chan struct{}
 }
 
 const cookieName = "__Host-erfan"
@@ -49,7 +51,28 @@ func (a *authState) allow(ip string) bool {
 	a.failures[ip] = append(attempts, now)
 	return true
 }
+func panelCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: cookieName, Value: value, MaxAge: maxAge, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+}
+
 func (a *authState) session(w http.ResponseWriter, r *http.Request, action string) bool {
+	existing, err := r.Cookie(cookieName)
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.sessions[existing.Value].After(time.Now()) {
+		return false
+	}
+	if action == "logout" {
+		delete(a.sessions, existing.Value)
+		http.SetCookie(w, panelCookie("", -1))
+	}
+	return true
+}
+
+func (a *authState) startSession(w http.ResponseWriter, ip string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -58,33 +81,16 @@ func (a *authState) session(w http.ResponseWriter, r *http.Request, action strin
 			delete(a.sessions, id)
 		}
 	}
-	cookie := &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode}
-	switch action {
-	case "login":
-		if len(a.sessions) >= 64 {
-			for id := range a.sessions {
-				delete(a.sessions, id)
-				break
-			}
+	if len(a.sessions) >= 64 {
+		for id := range a.sessions {
+			delete(a.sessions, id)
+			break
 		}
-		cookie.Value = token(32)
-		cookie.MaxAge = 8 * 3600
-		a.sessions[cookie.Value] = now.Add(8 * time.Hour)
-		http.SetCookie(w, cookie)
-		return true
-	default:
-		existing, err := r.Cookie(cookieName)
-		if err != nil {
-			return false
-		}
-		_, ok := a.sessions[existing.Value]
-		if ok && action == "logout" {
-			delete(a.sessions, existing.Value)
-			cookie.MaxAge = -1
-			http.SetCookie(w, cookie)
-		}
-		return ok
 	}
+	delete(a.failures, ip)
+	cookie := panelCookie(token(32), 8*3600)
+	a.sessions[cookie.Value] = now.Add(8 * time.Hour)
+	http.SetCookie(w, cookie)
 }
 func respond(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -103,7 +109,22 @@ func decode(w http.ResponseWriter, r *http.Request, dest any) bool {
 	}
 	return true
 }
-func (a *authState) login(w http.ResponseWriter, r *http.Request, c config) {
+func (a *authState) beginAttempt(w http.ResponseWriter, r *http.Request) (string, bool) {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !a.allow(ip) {
+		fail(w, 429, "یک دقیقه دیگر دوباره تلاش کنید.")
+		return "", false
+	}
+	select {
+	case a.slots <- struct{}{}:
+		return ip, true
+	default:
+		fail(w, 429, "چند لحظه دیگر تلاش کنید.")
+		return "", false
+	}
+}
+
+func (a *authState) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		User     string
 		Password string
@@ -111,30 +132,26 @@ func (a *authState) login(w http.ResponseWriter, r *http.Request, c config) {
 	if !decode(w, r, &body) {
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !a.allow(ip) {
-		fail(w, 429, "یک دقیقه دیگر دوباره تلاش کنید.")
+	ip, ok := a.beginAttempt(w, r)
+	if !ok {
 		return
 	}
-	select {
-	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
-	default:
-		fail(w, 429, "چند لحظه دیگر تلاش کنید.")
-		return
-	}
-	if subtle.ConstantTimeCompare(passwordHash(body.Password, c.Salt), c.Hash) != 1 || body.User != c.User {
+	defer func() { <-a.slots }()
+	a.credentialMu.RLock()
+	defer a.credentialMu.RUnlock()
+	c := a.credentials
+	if subtle.ConstantTimeCompare(passwordHash(body.Password, c.salt), c.hash) != 1 || body.User != c.user {
 		fail(w, 401, "نام کاربری یا رمز اشتباه است.")
 		return
 	}
-	a.mu.Lock()
-	delete(a.failures, ip)
-	a.mu.Unlock()
-	a.session(w, r, "login")
+	a.startSession(w, ip)
 	respond(w, 200, struct{}{})
 }
 func newHandler(n *node) http.Handler {
-	a := &authState{sessions: map[string]time.Time{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
+	a := &authState{
+		credentials: panelCredentials{user: n.c.User, salt: n.c.Salt, hash: n.c.Hash},
+		sessions:    map[string]time.Time{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2),
+	}
 	files, _ := fs.Sub(assets, "ui")
 	static := http.FileServer(http.FS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -158,7 +175,7 @@ func newHandler(n *node) http.Handler {
 			return
 		}
 		if op == "login" {
-			a.login(w, r, n.c)
+			a.login(w, r)
 			return
 		}
 		if !a.session(w, r, op) {
@@ -175,6 +192,8 @@ func newHandler(n *node) http.Handler {
 			fail(w, 400, err.Error())
 		}
 		switch op {
+		case "password-change":
+			a.changePassword(w, r, n, session)
 		case "logout":
 			n.logout(session)
 			respond(w, 200, struct{}{})

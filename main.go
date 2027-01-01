@@ -35,7 +35,7 @@ import (
 )
 
 const (
-	version       = "v0.6.5"
+	version       = "v0.6.6"
 	legacyPeer    = "v0.3.0"
 	binary        = "/usr/local/bin/erfan-tunnel"
 	state         = "/etc/erfan-tunnel"
@@ -68,6 +68,9 @@ func random(n int) []byte {
 func token(n int) string { return base64.RawURLEncoding.EncodeToString(random(n)) }
 func passwordHash(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 2, 32*1024, 2, 32)
+}
+func validPanelPassword(password []byte) bool {
+	return len(password) <= 256 && utf8.Valid(password) && utf8.RuneCount(bytes.TrimSpace(password)) >= 12
 }
 func readJSON(path string, value any) error {
 	data, err := os.ReadFile(path)
@@ -199,7 +202,7 @@ func (c *config) setPassword() (string, error) {
 			generated = token(18)
 			p = []byte(generated)
 		} else {
-			if !utf8.Valid(p) || utf8.RuneCount(bytes.TrimSpace(p)) < 12 || len(p) > 256 {
+			if !validPanelPassword(p) {
 				fmt.Println("Use at least 12 characters and at most 256 bytes.")
 				continue
 			}

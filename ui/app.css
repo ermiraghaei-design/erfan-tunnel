@@ -38,6 +38,8 @@ p{margin-top:7px}
 .signin .brand img{width:43px}
 .signin h1{font-size:23px}
 .signin .primary{margin-top:26px}
+#authStatus{color:var(--mint);margin-top:10px}
+#authStatus:empty{display:none}
 .signin small{justify-content:center;margin-top:22px;gap:6px}
 .signin small svg{width:15px}
 .wide{width:100%}
@@ -49,6 +51,7 @@ header{border-bottom:1px solid var(--line);background:#0b121ddd}
 .bar{justify-content:space-between}
 header .bar{height:82px;direction:ltr}
 header button{direction:rtl}
+.accountActions{display:flex;align-items:center;gap:8px}
 .tabs{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);margin-top:16px}
 .tabs button{border-radius:0;color:var(--gray);padding:14px 18px;border-bottom:2px solid transparent;transition:none}
 .tabs button[aria-pressed=true]{color:var(--mint);border-bottom-color:currentColor}
@@ -226,6 +229,9 @@ progress::-webkit-progress-value{background:var(--mint)}
 .compareRow.running progress::-webkit-progress-bar{background:linear-gradient(90deg,#223344,#3a7a78,#223344);background-size:200% 100%;animation:bench-pulse 1.5s linear infinite}
 @keyframes bench-pulse{to{background-position:200% 0}}
 @media(max-width:680px){
+ .accountActions{gap:5px}
+ .accountActions button{gap:4px;padding:7px 8px;font-size:12px}
+ .accountActions svg{width:15px;height:15px}
  .tabs{gap:0;flex-wrap:wrap}
  .tabs button{flex:1 1 auto;padding:10px 6px;font-size:13px;gap:4px}
  .tabs svg,.tabs span{display:none}
@@ -251,3 +257,4 @@ progress::-webkit-progress-value{background:var(--mint)}
  .usageToggle{grid-column:3;grid-row:1}
  .usageDetails{padding:10px 12px 12px}
 }
+@media(max-width:380px){header .brand{gap:5px;font-size:15px}header .brand img{width:25px}}

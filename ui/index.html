@@ -27,6 +27,7 @@
     <div class="brand" dir="ltr"><img src="/mark.svg" alt="">Erfan Tunnel</div>
     <h1>ورود به پنل</h1>
     <p>با مشخصات تعیین‌شده هنگام نصب وارد شوید.</p>
+    <p id="authStatus" role="status"></p>
     <label>نام کاربری<input dir="ltr" name="user" autocomplete="username" value="admin" required maxlength="32"></label>
     <label for="password">رمز عبور</label>
     <div class="password"><input dir="ltr" id="password" type="password" autocomplete="current-password" required>
@@ -39,7 +40,10 @@
 <div id="dash" hidden>
  <header><div class="wrap bar">
     <div class="brand" dir="ltr"><img src="/mark.svg" alt="">Erfan Tunnel</div>
-    <button class="secondary" id="logout"><svg><use href="#exit"/></svg>خروج</button>
+    <div class="accountActions">
+     <button class="secondary" id="changePassword"><svg aria-hidden="true"><use href="#lock"/></svg>تغییر رمز</button>
+     <button class="secondary" id="logout"><svg aria-hidden="true"><use href="#exit"/></svg>خروج</button>
+    </div>
  </div></header>
  <main class="wrap">
     <nav class="tabs" aria-label="مدیریت اتصال‌ها">
@@ -92,6 +96,17 @@
     <footer><span dir="ltr" id="version"></span><span id="footnote"></span></footer>
  </main>
 </div>
+<dialog id="passwordDialog" aria-labelledby="passwordTitle">
+ <form id="passwordForm">
+  <div class="bar"><h2 id="passwordTitle">تغییر رمز پنل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
+  <label>رمز فعلی<input type="password" dir="ltr" name="currentPassword" autocomplete="current-password" maxlength="256" required></label>
+  <label>رمز جدید<input type="password" dir="ltr" name="newPassword" autocomplete="new-password" minlength="12" maxlength="256" aria-describedby="passwordHint" required></label>
+  <small id="passwordHint">حداقل ۱۲ نویسه وارد کنید.</small>
+  <label>تکرار رمز جدید<input type="password" dir="ltr" name="confirmPassword" autocomplete="new-password" maxlength="256" required></label>
+  <p class="error" id="passwordError" role="alert"></p>
+  <div class="actions"><button type="button" class="secondary close">انصراف</button><button class="primary" id="savePassword">ذخیرهٔ رمز جدید</button></div>
+ </form>
+</dialog>
 <dialog id="groupDialog">
  <form id="groupForm">
   <div class="bar"><h2 id="groupTitle">گروه جدید</h2><button type="button" class="icon close" aria-label="بستن">×</button></div>
