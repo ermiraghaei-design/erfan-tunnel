@@ -514,5 +514,5 @@ $('remove').onsubmit=async e=>{
   try{await api(selected.op,{id:selected.id});metrics.delete(selected.id);await refresh();}
   catch(err){setError('notice',err.message);}
 };
-refresh();
+document.addEventListener('DOMContentLoaded',refresh,{once:true});
 setInterval(()=>{if(state && !document.hidden && !refreshing)refresh();},6000);
