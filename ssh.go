@@ -166,7 +166,7 @@ func deploy(ctx context.Context, conn *ssh.Client, c config, asRoot string) erro
 	}
 	installed, _ := runRemote(conn, asRoot+"sh -c 'if test -x "+binary+"; then "+binary+" version; else echo new; fi'", nil)
 	switch installed {
-	case version, legacyPeer, "v0.4.0":
+	case version, "v0.5.1", legacyPeer, "v0.4.0":
 		_, err = runRemote(conn, asRoot+binary+" setup-peer "+role, nil)
 	case "new":
 		program, e := artifact(ctx, c, arch)

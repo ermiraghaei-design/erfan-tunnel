@@ -176,6 +176,15 @@ func newHandler(n *node) http.Handler {
 			respond(w, 200, struct{}{})
 		case "state":
 			respond(w, 200, map[string]any{"role": n.c.Role, "ip": n.c.IP, "port": n.c.Port, "version": version, "servers": n.catalog(session), "links": n.snapshot()})
+		case "compare":
+			select {
+			case n.measuring <- struct{}{}:
+				defer func() { <-n.measuring }()
+			default:
+				fail(w, 409, "آزمایش در جریان است.")
+				return
+			}
+			respond(w, 200, map[string]any{"rows": n.compare(r.Context()), "at": time.Now().Unix()})
 		case "ports", "ssh-forward-enabled", "tls-forward-enabled", "local-enabled", "fingerprint", "server-save", "server-remove", "ssh-remember", "ssh-forget", "tunnels":
 			select {
 			case n.pending <- struct{}{}:

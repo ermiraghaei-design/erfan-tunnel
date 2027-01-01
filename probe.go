@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -103,19 +104,28 @@ func startProbe(local, remote string) (*probe, error) {
 	return p, nil
 }
 func measure(local, remote string) (measurement, error) {
+	return measureContext(context.Background(), local, remote)
+}
+
+func measureContext(ctx context.Context, local, remote string) (measurement, error) {
 	var m measurement
 	ip := net.ParseIP(local)
 	addr := net.JoinHostPort(remote, probePort)
 	dial := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.UDPAddr{IP: ip}}
-	c, err := dial.Dial("udp", addr)
+	c, err := dial.DialContext(ctx, "udp", addr)
 	if err != nil {
 		return m, err
 	}
 	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	var prev float64
 	b := make([]byte, 64)
 	count := 0
 	for range 8 {
+		if ctx.Err() != nil {
+			return m, ctx.Err()
+		}
 		buf := random(24)
 		start := time.Now()
 		c.SetDeadline(start.Add(1200 * time.Millisecond))
@@ -151,9 +161,11 @@ func measure(local, remote string) (measurement, error) {
 		m.Jitter /= float64(count - 1)
 	}
 	dial.LocalAddr = &net.TCPAddr{IP: ip}
-	tcp, err := dial.Dial("tcp", addr)
+	tcp, err := dial.DialContext(ctx, "tcp", addr)
 	if err == nil {
 		defer tcp.Close()
+		stopTCP := context.AfterFunc(ctx, func() { tcp.Close() })
+		defer stopTCP()
 		start := time.Now()
 		tcp.SetDeadline(start.Add(12 * time.Second))
 		if _, err = tcp.Write([]byte{1}); err == nil {
