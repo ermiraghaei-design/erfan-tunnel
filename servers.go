@@ -329,7 +329,7 @@ func (n *node) createTunnel(req tunnelInput, session string) (string, error) {
 		req.MTU = local.maxMTU()
 	}
 	if (req.Kind != directWG && req.Kind != reverseWG && !isTLS && !local.isLocal()) || (!local.isLocal() && (req.Port < 1024 || req.Port > 65535)) ||
-		(!isTLS && (req.MTU < 1280 || req.MTU > 1420)) || len(req.Name) > 128 {
+		(!isTLS && !local.isLocal() && (req.MTU < 1280 || req.MTU > 1420)) || len(req.Name) > 128 {
 		return "", errors.New("نوع تونل، نام، پورت UDP یا MTU معتبر نیست.")
 	}
 	if _, err := req.parse(n.c.Port); err != nil {
