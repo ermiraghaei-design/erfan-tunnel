@@ -197,6 +197,7 @@ func newHandler(n *node) http.Handler {
 			case "ports":
 				var body struct {
 					ID       string
+					Name     *string
 					Ports    *string
 					Protocol string
 					Password string
@@ -209,9 +210,16 @@ func newHandler(n *node) http.Handler {
 					return
 				}
 				in := target{Password: body.Password, forwardSpec: forwardSpec{Ports: *body.Ports, Protocol: body.Protocol}}
+				if body.Name != nil {
+					in.Name = strings.TrimSpace(*body.Name)
+					if in.Name == "" || len(in.Name) > 128 {
+						fail(w, 400, "نام تونل معتبر نیست.")
+						return
+					}
+				}
 				var err error
 				if n.sshForward != nil && body.ID == n.sshForward.id {
-					err = n.sshForward.editPorts(in.forwardSpec, n.c.Port)
+					err = n.sshForward.edit(in.forwardSpec, in.Name, n.c.Port)
 				} else {
 					err = n.editPorts(body.ID, in, session)
 				}

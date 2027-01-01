@@ -476,16 +476,19 @@ function openTunnel(serverId='',link=null){
   }
   editing=link;
   tunnelForm.reset();
-  const title=link?'فوروارد پورت‌ها':'ساخت تونل';
+  const title=link?'ویرایش تونل':'ساخت تونل';
   $('tunnelTitle').textContent=title;
-  $('saveTunnel').textContent=link?'ذخیرهٔ پورت‌ها':title;
+  $('saveTunnel').textContent=link?'ذخیرهٔ تغییرات':title;
   visible($('tunnelSetup'),!link);
   $('tunnelSetup').disabled=!!link;
   visible($('editHint'),!!link);
+  visible($('editName'),!!link);
+  fields.editedName.disabled=!link;
   fields.serverId.replaceChildren(new Option('انتخاب سرور…',''),...options.map(s=>new Option(s.name===s.host?displayIP(s.host):s.name+' · '+displayIP(s.host),s.id)));
   fields.serverId.value=serverId || (options.length===1 ? options[0].id : '');
   if(link){
-    $('editHint').textContent=link.name+' · '+displayIP(link.host);
+    $('editHint').textContent=displayIP(link.host);
+    fields.editedName.value=link.name || link.host;
     fields.ports.value=(link.ports || '').split(',').join(', ');
     fields.protocol.value=link.protocol || 'tcp';
   }
@@ -500,7 +503,7 @@ tunnelForm.onsubmit=async e=>{
   const btn=$('saveTunnel'),close=tunnelForm.querySelector('.close');
   const spec={ports:portValues().join(','),protocol:fields.protocol.value,password:fields.password.value};
   fields.password.value='';
-  const body=editing?{id:editing.id,...spec}:{serverId:fields.serverId.value,name:fields.name.value.trim(),
+  const body=editing?{id:editing.id,name:fields.editedName.value.trim(),...spec}:{serverId:fields.serverId.value,name:fields.name.value.trim(),
     kind:fields.kind.value,port:+fields.port.value,mtu:+fields.mtu.value,...spec};
   btn.disabled=close.disabled=true;
   const label=btn.textContent;

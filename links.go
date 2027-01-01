@@ -202,6 +202,10 @@ func (n *node) applyForwards(s storedLink, persist bool) error {
 }
 
 func (n *node) updatePorts(id, expectedPeer string, spec forwardSpec) error {
+	return n.updateTunnel(id, expectedPeer, spec, "")
+}
+
+func (n *node) updateTunnel(id, expectedPeer string, spec forwardSpec, name string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s, ok := n.links[id]
@@ -212,6 +216,9 @@ func (n *node) updatePorts(id, expectedPeer string, spec forwardSpec) error {
 		return errors.New("رابط تونل فعال نیست.")
 	}
 	s.forwardSpec = spec
+	if name != "" {
+		s.Name = name
+	}
 	return n.applyForwards(s, true)
 }
 func (n *node) add(s storedLink) error {

@@ -117,6 +117,7 @@
  <form id="tunnelForm">
   <div class="bar"><h2 id="tunnelTitle">ساخت تونل</h2><button class="icon close" type="button" aria-label="بستن"><svg><use href="#close"/></svg></button></div>
   <p id="editHint" hidden></p>
+  <label id="editName" hidden>نام تونل<input name="editedName" maxlength="64" required disabled></label>
   <fieldset id="tunnelSetup">
    <label>سرور مقابل<select id="destination" name="serverId" required></select></label>
    <label>نام تونل <em>اختیاری</em><input name="name" maxlength="32" placeholder="مثلاً وب‌سایت اصلی"></label>
@@ -208,7 +209,7 @@
     <div><small class="portLabel"></small><bdi class="portList"></bdi></div>
     <div class="actions">
      <button class="secondary toggleTunnel" type="button" hidden></button>
-     <button class="secondary editPorts">فوروارد پورت‌ها</button>
+     <button class="secondary editPorts">ویرایش</button>
     </div>
    </div>
    <p class="error portIssue"></p>

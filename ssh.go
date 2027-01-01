@@ -234,6 +234,9 @@ func (n *node) editPorts(id string, in target, session string) error {
 	if t := n.tlsLinks[id]; t != nil && n.c.Role == "iran" {
 		cfg := t.config
 		cfg.forwardSpec = in.forwardSpec
+		if in.Name != "" {
+			cfg.Name = in.Name
+		}
 		err := n.applyTLS(t, cfg, true)
 		n.mu.Unlock()
 		return err
@@ -244,7 +247,7 @@ func (n *node) editPorts(id string, in target, session string) error {
 		return errors.New("تونل پیدا نشد.")
 	}
 	if n.c.Role == "iran" {
-		return n.updatePorts(id, s.PeerKey, in.forwardSpec)
+		return n.updateTunnel(id, s.PeerKey, in.forwardSpec, in.Name)
 	}
 	server, err := n.server(serverID(s.Host))
 	if err != nil {
@@ -269,7 +272,7 @@ func (n *node) editPorts(id string, in target, session string) error {
 		}
 		return errors.New("ذخیرهٔ پورت‌ها روی سرور ایران تأیید نشد.")
 	}
-	if err := n.updatePorts(id, s.PeerKey, in.forwardSpec); err != nil {
+	if err := n.updateTunnel(id, s.PeerKey, in.forwardSpec, in.Name); err != nil {
 		return fmt.Errorf("تغییر در ایران اعمال شد اما ذخیرهٔ فهرست پنل ناموفق بود (%w)", err)
 	}
 	return nil

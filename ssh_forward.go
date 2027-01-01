@@ -147,9 +147,21 @@ func (t *sshForward) apply(spec forwardSpec, enabled bool, panelPort int, persis
 }
 
 func (t *sshForward) editPorts(spec forwardSpec, panelPort int) error {
+	return t.edit(spec, "", panelPort)
+}
+
+func (t *sshForward) edit(spec forwardSpec, name string, panelPort int) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.apply(spec, t.config.Enabled, panelPort, true)
+	previous := t.config.Name
+	if name != "" {
+		t.config.Name = name
+	}
+	if err := t.apply(spec, t.config.Enabled, panelPort, true); err != nil {
+		t.config.Name = previous
+		return err
+	}
+	return nil
 }
 
 func (t *sshForward) setEnabled(enabled bool, panelPort int) error {
