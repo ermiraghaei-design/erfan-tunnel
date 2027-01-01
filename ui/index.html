@@ -62,13 +62,10 @@
       <div class="card"><small>کل ترافیک سرور از زمان روشن شدن</small><strong id="serverTraffic" dir="ltr"></strong><small id="serverSplit"></small></div>
       <div class="card"><small>مجموع ترافیک پورت‌های فوروارد</small><strong id="portsTraffic" dir="ltr"></strong><small id="portsSince"></small></div>
      </div>
-     <div class="bar listhead"><h2>گروه‌های مشتریان</h2><button id="newGroup" class="primary">گروه جدید</button></div>
-     <div id="groups"></div>
-     <div class="bar listhead"><h2 id="portUsageTitle">مصرف هر پورت</h2><small>از شروع شمارش مصرف پورت</small></div>
-     <div class="card portTable">
-      <table id="portUsage" aria-labelledby="portUsageTitle">
-       <thead><tr><th scope="col">گروه و پورت</th><th scope="col">ارسال</th><th scope="col">دریافت</th><th scope="col">مجموع</th></tr></thead>
-      </table>
+     <div class="bar listhead"><h2 id="usageTitle">مصرف گروه‌ها</h2><button id="newGroup" class="primary"><svg aria-hidden="true"><use href="#plus"/></svg>گروه جدید</button></div>
+     <div class="card usageList" role="region" aria-labelledby="usageTitle">
+      <div class="usageHead"><span>گروه</span><span>مصرف پورت‌ها</span><span>سهمیهٔ گروه</span></div>
+      <div id="groups"></div>
      </div>
     </section>
     <section class="card comparison" id="comparison" hidden>
@@ -253,5 +250,32 @@
    <div class="bar bottom"><div class="actions"><button class="secondary test"><svg><use href="#activity"/></svg><span>تست کیفیت</span></button><small class="testLimit">حداکثر ۸ مگابایت</small></div>
    <button class="icon delete" aria-label="حذف تونل" title="حذف تونل"><svg><use href="#trash"/></svg></button></div>
  </article>
+</template>
+<template id="usageGroup">
+ <details class="usageGroup">
+  <summary>
+   <span class="usageIdentity"><bdi class="usageName"></bdi><small class="usageCount"></small></span>
+   <span class="usageTotal"><small class="mobileUsageLabel">مصرف پورت‌ها</small><bdi dir="ltr"></bdi></span>
+   <span class="usageQuota"><span class="quotaRemaining"></span><progress aria-label="مصرف سهمیهٔ گروه"></progress></span>
+   <svg class="usageToggle" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </summary>
+  <div class="usageDetails">
+   <div class="usageTools">
+    <small class="quotaSummary"></small>
+    <div class="actions">
+     <button class="secondary editGroup" type="button">ویرایش گروه</button>
+     <a class="reportLink" target="_blank" rel="noopener noreferrer">گزارش مشتری</a>
+     <button class="secondary copyReport" type="button">کپی لینک</button>
+    </div>
+   </div>
+   <div class="portTable">
+    <table>
+     <thead><tr><th scope="col">پورت</th><th scope="col">ارسال</th><th scope="col">دریافت</th><th scope="col">مجموع</th></tr></thead>
+     <tbody></tbody>
+     <tfoot><tr><th scope="row">جمع پورت‌ها</th></tr></tfoot>
+    </table>
+   </div>
+  </div>
+ </details>
 </template>
 </body></html>

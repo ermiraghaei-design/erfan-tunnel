@@ -12,6 +12,11 @@ function element(tag,text='',cls=''){
   el.textContent=text;
   return el;
 }
+function trafficAmount(bytes){
+  const amount=element('bdi',volume(bytes));
+  amount.dir='ltr';
+  return amount;
+}
 function resetDashboard(){
   clearTimeout(poll);
   trafficData=groupEdit=lastReport=null;
@@ -19,7 +24,6 @@ function resetDashboard(){
   $('benchSecret').value='';
   $('benchServer').replaceChildren();
   for(const id of ['groups','compareRows'])$(id).replaceChildren();
-  $('portUsage').replaceChildren($('portUsage').tHead);
   visible($('winner'),false);
   visible($('testProgress'),false);
   visible($('cancelTest'),false);
@@ -52,107 +56,96 @@ async function refreshTraffic(){
 function trafficCells(row,upload,download){
   for(const bytes of [upload,download,upload+download]){
     const cell=element('td');
-    const amount=element('bdi',volume(bytes));
-    amount.dir='ltr';
-    cell.append(amount);
+    cell.append(trafficAmount(bytes));
     row.append(cell);
   }
 }
+function createUsageGroup(id,group){
+  const row=$('usageGroup').content.firstElementChild.cloneNode(true);
+  row.id=id;
+  visible(row.querySelector('.usageQuota'),!!group);
+  visible(row.querySelector('.usageTools'),!!group);
+  if(group){
+    const report=row.querySelector('.reportLink');
+    const copy=row.querySelector('.copyReport');
+    row.querySelector('.editGroup').onclick=()=>openGroup(trafficData.groups.find(g=>g.id===group.id));
+    copy.onclick=async()=>{
+      try{await navigator.clipboard.writeText(report.href);copy.textContent='کپی شد';}
+      catch{window.prompt('لینک گزارش مشتری',report.href);}
+      setTimeout(()=>copy.textContent='کپی لینک',1800);
+    };
+  }
+  return row;
+}
+function updateUsageGroup(row,group,ports){
+  row.querySelector('.usageName').textContent=group?.name || 'پورت‌های آزاد';
+  row.querySelector('.usageCount').textContent=fa(ports.length)+' پورت';
+  if(group){
+    const remaining=row.querySelector('.quotaRemaining');
+    const progress=row.querySelector('progress');
+    const left=Math.max(0,group.limit-group.used);
+    remaining.textContent=group.limit?'سهمیه تمام شده':'نامحدود';
+    if(group.limit && left)remaining.replaceChildren(trafficAmount(left),' باقی‌مانده');
+    visible(progress,group.limit>0);
+    row.classList.toggle('quotaEnded',group.limit>0 && left===0);
+    if(group.limit){progress.max=group.limit;progress.value=Math.min(group.used,group.limit);}
+    const note=row.querySelector('.quotaSummary');
+    note.replaceChildren(group.limit?'مصرف سهمیه ':'مصرف ثبت‌شدهٔ گروه ',trafficAmount(group.used));
+    if(group.limit)note.append(' از ',trafficAmount(group.limit));
+    row.querySelector('.reportLink').href='/sub/'+group.token;
+  }
+
+  let upload=0,download=0;
+  const items=[];
+  for(const port of ports.sort((a,b)=>a.port-b.port)){
+    const item=element('tr');
+    const label=element('th');
+    label.scope='row';
+    label.append(element('bdi',String(port.port)),element('small',port.protocol?protocolLabel(port.protocol):'غیرفعال'));
+    item.append(label);
+    trafficCells(item,port.upload,port.download);
+    items.push(item);
+    upload+=port.upload;
+    download+=port.download;
+  }
+  row.querySelector('.usageTotal bdi').textContent=volume(upload+download);
+  row.querySelector('tbody').replaceChildren(...items);
+  const footer=row.querySelector('tfoot tr');
+  footer.replaceChildren(footer.firstElementChild);
+  trafficCells(footer,upload,download);
+}
 function renderPortUsage(ports,groups){
-  const table=$('portUsage');
+  const list=$('groups');
   const assigned=new Map(groups.map(g=>[g.id,[]]));
   const free=[];
   for(const port of ports)(assigned.get(port.owner) || free).push(port);
 
   const ordered=[...groups].sort((a,b)=>a.name.localeCompare(b.name,'fa',{numeric:true}));
-  const sections=[...ordered.map(g=>({name:g.name,ports:assigned.get(g.id)})),{name:'پورت‌های آزاد',ports:free,free:true}];
-  const bodies=[];
-  for(const group of sections){
-    if(!group.ports.length)continue;
-    const body=element('tbody','',group.free?'freePorts':'');
-    const heading=element('tr','','portGroup');
-    const label=element('th');
-    label.scope='rowgroup';
-    label.append(element('bdi',group.name),element('small',fa(group.ports.length)+' پورت'));
-    heading.append(label);
-    let upload=0,download=0;
-    for(const port of group.ports){
-      upload+=port.upload;
-      download+=port.download;
-    }
-    trafficCells(heading,upload,download);
-    body.append(heading);
-    for(const port of group.ports.sort((a,b)=>a.port-b.port)){
-      const row=element('tr','','portItem');
-      const label=element('th');
-      label.scope='row';
-      const number=element('bdi',String(port.port));
-      label.append(number,element('small',port.protocol?protocolLabel(port.protocol):'غیرفعال'));
-      row.append(label);
-      trafficCells(row,port.upload,port.download);
-      body.append(row);
-    }
-    bodies.push(body);
+  const sections=ordered.map(group=>({id:'group-'+group.id,group,ports:assigned.get(group.id)}));
+  if(free.length)sections.push({id:'ungroupedPorts',ports:free});
+  if(!sections.length){
+    list.replaceChildren(element('p','هنوز پورتی فوروارد نشده است.','usageEmpty'));
+    return;
   }
-  if(!bodies.length){
-    const body=element('tbody');
-    const row=body.insertRow();
-    const cell=row.insertCell();
-    cell.colSpan=4;
-    cell.textContent='هنوز پورتی فوروارد نشده است.';
-    bodies.push(body);
+  const ids=new Set(sections.map(s=>s.id));
+  for(const child of Array.from(list.children))if(!ids.has(child.id))child.remove();
+  let next=list.firstElementChild;
+  for(const section of sections){
+    const row=$(section.id) || createUsageGroup(section.id,section.group);
+    if(row!==next)list.insertBefore(row,next);
+    updateUsageGroup(row,section.group,section.ports);
+    next=row.nextElementSibling;
   }
-  table.replaceChildren(table.tHead,...bodies);
 }
 function renderTraffic(data){
   trafficData=data;
   const {server,total,groups,ports}=data;
   $('serverTraffic').textContent=server?volume(server.upload+server.download):'در دسترس نیست';
-  $('serverSplit').textContent=server?'ارسال '+volume(server.upload)+' · دریافت '+volume(server.download):'';
+  $('serverSplit').replaceChildren(...(server?['ارسال ',trafficAmount(server.upload),' · دریافت ',trafficAmount(server.download)]:[]));
   $('portsTraffic').textContent=volume(total.upload+total.download);
   $('portsSince').textContent='از '+new Date(data.since*1000).toLocaleDateString('fa-IR');
   $('newGroup').disabled=!ports.some(p=>p.protocol && !p.owner);
   renderPortUsage(ports,groups);
-  const list=$('groups');
-  if(!groups.length){
-    list.replaceChildren(element('p','برای تعیین سهمیه، پورت‌های هر مشتری را در یک گروه قرار دهید.'));
-    return;
-  }
-  for(const card of Array.from(list.children)){
-    if(!groups.some(g=>card.id==='group-'+g.id))card.remove();
-  }
-  for(const g of groups){
-    let card=$('group-'+g.id);
-    if(!card){
-      card=element('article','','card customerCard');
-      card.id='group-'+g.id;
-      const top=element('div','','bar');
-      const edit=element('button','ویرایش','secondary');
-      edit.onclick=()=>openGroup(trafficData.groups.find(x=>x.id===g.id));
-      top.append(element('h2'),edit);
-      const copy=element('button','کپی لینک','secondary');
-      const link=element('a','گزارش مشتری');
-      link.target='_blank';
-      link.rel='noopener noreferrer';
-      copy.onclick=async()=>{
-        try{await navigator.clipboard.writeText(link.href);copy.textContent='کپی شد';}
-        catch{window.prompt('لینک گزارش مشتری',link.href);}
-        setTimeout(()=>copy.textContent='کپی لینک',1800);
-      };
-      const actions=element('div','','actions');
-      actions.append(link,copy);
-      card.append(top,element('p'),document.createElement('progress'),element('small'),actions);
-      list.append(card);
-    }
-    card.querySelector('h2').textContent=g.name;
-    card.querySelector('p').textContent='پورت‌ها '+g.ports.join(', ');
-    const bar=card.querySelector('progress');
-    visible(bar,g.limit>0);
-    if(g.limit){bar.max=g.limit;bar.value=Math.min(g.used,g.limit);}
-    const left=g.limit?volume(Math.max(0,g.limit-g.used)):'نامحدود';
-    card.querySelector('small').textContent='مصرف '+volume(g.used)+' · باقی‌مانده '+left+(g.limit?' · سقف '+volume(g.limit):'');
-    card.querySelector('a').href='/sub/'+g.token;
-  }
 }
 function openGroup(group){
   groupEdit=group || null;
