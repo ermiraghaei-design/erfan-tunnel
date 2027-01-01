@@ -170,11 +170,20 @@ progress{display:block;width:100%;margin:12px 0;height:9px;accent-color:var(--mi
 progress::-webkit-progress-bar{background:#223344}
 progress::-webkit-progress-value{background:var(--mint)}
 .portTable{overflow-x:auto}
-.portTable table{border-collapse:collapse;width:100%;text-align:right;font-size:14px}
-.portTable th,.portTable td{padding:12px;white-space:nowrap;border-bottom:1px solid var(--line)}
-.portTable th{font-size:13px;color:var(--gray)}
-.portTable td:nth-child(2){white-space:normal;overflow-wrap:anywhere;min-width:100px}
-.portTable td:nth-child(n+3){direction:ltr}
+.portTable table{border-collapse:collapse;table-layout:fixed;width:100%;text-align:start;font-size:14px}
+.portTable th,.portTable td{padding:10px 14px;border-bottom:1px solid var(--line)}
+.portTable thead th{font-size:13px;color:var(--gray)}
+.portTable thead th:first-child{width:32%}
+.portTable td{white-space:nowrap;font-variant-numeric:tabular-nums}
+.portTable tbody:last-child tr:last-child>*{border-bottom:0}
+.portGroup{background:#1b2c3c;font-weight:650}
+.portGroup th{overflow-wrap:anywhere}
+.portGroup th:first-child{box-shadow:inset -3px 0 var(--mint)}
+.freePorts .portGroup{background:#172231}
+.freePorts .portGroup th:first-child{box-shadow:inset -3px 0 var(--gray)}
+.portGroup td:last-child{color:var(--mint)}
+.portTable small{display:block;color:var(--gray);font-size:11px;font-weight:400}
+.portItem th{padding-inline-start:24px;font-weight:500}
 #groupPorts{margin-top:18px}
 #portPicker{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
 #portPicker label{margin:0;padding:7px;border-radius:8px;background:var(--bg);cursor:pointer}
@@ -203,4 +212,7 @@ progress::-webkit-progress-value{background:var(--mint)}
  .summary>div,.customerCard{padding:16px}
  #benchForm .actions{width:100%}
  #portPicker{grid-template-columns:repeat(2,1fr)}
+ .portTable table{table-layout:auto}
+ .portTable th,.portTable td{padding:8px 7px;font-size:12px}
+ .portItem th{padding-inline-start:12px}
 }

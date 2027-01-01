@@ -64,8 +64,12 @@
      </div>
      <div class="bar listhead"><h2>گروه‌های مشتریان</h2><button id="newGroup" class="primary">گروه جدید</button></div>
      <div id="groups"></div>
-     <div class="bar listhead"><h2>مصرف هر پورت</h2><small>حجم دادهٔ عبوری در هر دو جهت</small></div>
-     <div class="card portTable"><table><thead><tr><th>پورت</th><th>گروه</th><th>ارسال</th><th>دریافت</th><th>مجموع</th></tr></thead><tbody id="portRows"></tbody></table></div>
+     <div class="bar listhead"><h2 id="portUsageTitle">مصرف هر پورت</h2><small>از شروع شمارش مصرف پورت</small></div>
+     <div class="card portTable">
+      <table id="portUsage" aria-labelledby="portUsageTitle">
+       <thead><tr><th scope="col">گروه و پورت</th><th scope="col">ارسال</th><th scope="col">دریافت</th><th scope="col">مجموع</th></tr></thead>
+      </table>
+     </div>
     </section>
     <section class="card comparison" id="comparison" hidden>
      <form id="benchForm">

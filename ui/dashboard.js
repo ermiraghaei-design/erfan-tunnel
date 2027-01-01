@@ -18,7 +18,8 @@ function resetDashboard(){
   $('groupDialog').close();
   $('benchSecret').value='';
   $('benchServer').replaceChildren();
-  for(const id of ['portRows','groups','compareRows'])$(id).replaceChildren();
+  for(const id of ['groups','compareRows'])$(id).replaceChildren();
+  $('portUsage').replaceChildren($('portUsage').tHead);
   visible($('winner'),false);
   visible($('testProgress'),false);
   visible($('cancelTest'),false);
@@ -48,6 +49,61 @@ async function refreshTraffic(){
   }catch(err){if(current===epoch)setError('notice',err.message);}
   finally{trafficBusy=false;}
 }
+function trafficCells(row,upload,download){
+  for(const bytes of [upload,download,upload+download]){
+    const cell=element('td');
+    const amount=element('bdi',volume(bytes));
+    amount.dir='ltr';
+    cell.append(amount);
+    row.append(cell);
+  }
+}
+function renderPortUsage(ports,groups){
+  const table=$('portUsage');
+  const assigned=new Map(groups.map(g=>[g.id,[]]));
+  const free=[];
+  for(const port of ports)(assigned.get(port.owner) || free).push(port);
+
+  const ordered=[...groups].sort((a,b)=>a.name.localeCompare(b.name,'fa',{numeric:true}));
+  const sections=[...ordered.map(g=>({name:g.name,ports:assigned.get(g.id)})),{name:'پورت‌های آزاد',ports:free,free:true}];
+  const bodies=[];
+  for(const group of sections){
+    if(!group.ports.length)continue;
+    const body=element('tbody','',group.free?'freePorts':'');
+    const heading=element('tr','','portGroup');
+    const label=element('th');
+    label.scope='rowgroup';
+    label.append(element('bdi',group.name),element('small',fa(group.ports.length)+' پورت'));
+    heading.append(label);
+    let upload=0,download=0;
+    for(const port of group.ports){
+      upload+=port.upload;
+      download+=port.download;
+    }
+    trafficCells(heading,upload,download);
+    body.append(heading);
+    for(const port of group.ports.sort((a,b)=>a.port-b.port)){
+      const row=element('tr','','portItem');
+      const label=element('th');
+      label.scope='row';
+      const number=element('bdi',String(port.port));
+      label.append(number,element('small',port.protocol?protocolLabel(port.protocol):'غیرفعال'));
+      row.append(label);
+      trafficCells(row,port.upload,port.download);
+      body.append(row);
+    }
+    bodies.push(body);
+  }
+  if(!bodies.length){
+    const body=element('tbody');
+    const row=body.insertRow();
+    const cell=row.insertCell();
+    cell.colSpan=4;
+    cell.textContent='هنوز پورتی فوروارد نشده است.';
+    bodies.push(body);
+  }
+  table.replaceChildren(table.tHead,...bodies);
+}
 function renderTraffic(data){
   trafficData=data;
   const {server,total,groups,ports}=data;
@@ -56,15 +112,7 @@ function renderTraffic(data){
   $('portsTraffic').textContent=volume(total.upload+total.download);
   $('portsSince').textContent='از '+new Date(data.since*1000).toLocaleDateString('fa-IR');
   $('newGroup').disabled=!ports.some(p=>p.protocol && !p.owner);
-  $('portRows').replaceChildren(...ports.map(p=>{
-    const row=element('tr');
-    const owner=groups.find(g=>g.id===p.owner);
-    for(const value of [p.port+' '+(p.protocol?protocolLabel(p.protocol):'غیرفعال'),owner?.name||'آزاد',volume(p.upload),volume(p.download),volume(p.upload+p.download)]){
-      row.append(element('td',value));
-    }
-    return row;
-  }));
-  if(!ports.length)$('portRows').append(element('tr','هنوز پورتی فوروارد نشده است.'));
+  renderPortUsage(ports,groups);
   const list=$('groups');
   if(!groups.length){
     list.replaceChildren(element('p','برای تعیین سهمیه، پورت‌های هر مشتری را در یک گروه قرار دهید.'));
