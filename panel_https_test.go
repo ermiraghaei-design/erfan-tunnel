@@ -68,6 +68,26 @@ func TestPanelHTTPSSettings(t *testing.T) {
 	}
 }
 
+func TestHTTPSManualRetry(t *testing.T) {
+	m := newPanelHTTPS(t.TempDir(), 14563)
+	m.domain = "panel.example.org"
+	m.lastErr = "validation failed"
+	m.retry = time.Now().Add(time.Hour)
+	if !m.snapshot().CanRetry {
+		t.Fatal("manual retry was not available after validation failed")
+	}
+	if err := m.retryIssue(); err != nil {
+		t.Fatal(err)
+	}
+	if !m.retry.IsZero() || m.lastErr != "" {
+		t.Fatal("retry did not queue a fresh order")
+	}
+	m.lastErr = "validation failed again"
+	if m.snapshot().CanRetry || m.retryIssue() == nil {
+		t.Fatal("manual retry bypassed the cooldown")
+	}
+}
+
 func TestHTTP01RelayPreservesOtherTraffic(t *testing.T) {
 	m := newPanelHTTPS(t.TempDir(), 14563)
 	const path = "/.well-known/acme-challenge/fixture"

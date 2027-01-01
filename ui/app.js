@@ -125,6 +125,7 @@ function showHTTPS(info){
   visible($('httpsDates'),dates.length>0);
   setError('httpsIssue',info.error || '');
   visible($('httpsIssue'),!!info.error);
+  visible($('retryHTTPS'),!!info.canRetry);
 }
 async function refreshHTTPS(populate=false){
   try{
@@ -140,13 +141,26 @@ $('openHTTPS').onclick=async()=>{
   httpsForm.reset();
   setError('httpsError');
   showHTTPS({status:''});
+  httpsForm.elements.domain.disabled=true;
   $('saveHTTPS').disabled=true;
   httpsDialog.showModal();
   await refreshHTTPS(true);
+  httpsForm.elements.domain.disabled=false;
   $('saveHTTPS').disabled=false;
   if(httpsDialog.open)httpsPoll=setInterval(()=>refreshHTTPS(),3000);
 };
 httpsDialog.onclose=()=>clearInterval(httpsPoll);
+$('retryHTTPS').onclick=async()=>{
+  const button=$('retryHTTPS');
+  button.disabled=true;
+  setError('httpsError');
+  try{
+    const info=await api('https-retry');
+    if(httpsDialog.open)showHTTPS(info);
+  }catch(err){
+    if(httpsDialog.open)setError('httpsError',err.message);
+  }finally{button.disabled=false;}
+};
 httpsForm.onsubmit=async e=>{
   e.preventDefault();
   const button=$('saveHTTPS');

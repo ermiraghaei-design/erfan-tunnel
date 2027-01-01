@@ -77,6 +77,7 @@ type httpsStatus struct {
 	Expires   *time.Time `json:"expires,omitempty"`
 	NextCheck *time.Time `json:"nextCheck,omitempty"`
 	Error     string     `json:"error,omitempty"`
+	CanRetry  bool       `json:"canRetry,omitempty"`
 }
 
 type panelHTTPS struct {
@@ -90,6 +91,7 @@ type panelHTTPS struct {
 	cert    *tls.Certificate
 	running bool
 	retry   time.Time
+	manual  time.Time
 	lastErr string
 }
 
@@ -142,10 +144,29 @@ func (m *panelHTTPS) configure(input string) error {
 	}
 	m.domain, m.cert = domain, m.loadCertificate(domain)
 	m.retry, m.lastErr = time.Time{}, ""
+	m.signal()
+	return nil
+}
+
+func (m *panelHTTPS) signal() {
 	select {
 	case m.wake <- struct{}{}:
 	default:
 	}
+}
+
+func (m *panelHTTPS) retryIssue() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.domain == "" || m.running || m.lastErr == "" {
+		return errors.New("در حال حاضر درخواستی برای تلاش دوباره وجود ندارد.")
+	}
+	now := time.Now()
+	if now.Sub(m.manual) < time.Hour {
+		return errors.New("تلاش خودکار بعدی را در وضعیت گواهی ببینید.")
+	}
+	m.manual, m.retry, m.lastErr = now, time.Time{}, ""
+	m.signal()
 	return nil
 }
 
@@ -179,6 +200,7 @@ func (m *panelHTTPS) snapshot() httpsStatus {
 		s.Status, s.NextCheck = "issuing", nil
 	} else if m.lastErr != "" {
 		s.NextCheck = &m.retry
+		s.CanRetry = now.Sub(m.manual) >= time.Hour
 		if s.URL == "" {
 			s.Status = "failed"
 		}

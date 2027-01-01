@@ -192,7 +192,7 @@ func newHandler(n *node) http.Handler {
 			fail(w, 400, err.Error())
 		}
 		switch op {
-		case "https-status", "https-configure":
+		case "https-status", "https-configure", "https-retry":
 			if n.https == nil {
 				fail(w, 400, "تنظیم گواهی برای این سرویس در دسترس نیست.")
 				return
@@ -207,6 +207,12 @@ func newHandler(n *node) http.Handler {
 					return
 				}
 				if err := n.https.configure(*body.Domain); err != nil {
+					fail(w, 400, err.Error())
+					return
+				}
+			}
+			if op == "https-retry" {
+				if err := n.https.retryIssue(); err != nil {
 					fail(w, 400, err.Error())
 					return
 				}
