@@ -3,13 +3,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
+	"time"
 )
 
-func serverTraffic() *traffic                 { return nil }
-func wirePort(string) (int, error)            { return 0, errUnsupported }
-func updateWirePeer(storedLink, string) error { return errUnsupported }
+func serverTraffic() *traffic                          { return nil }
+func wirePort(string) (int, error)                     { return 0, errUnsupported }
+func updateWirePeer(storedLink, string) error          { return errUnsupported }
+func startWireHandshake(storedLink) error              { return errUnsupported }
+func awaitWireHandshake(context.Context, string) error { return errUnsupported }
+func upWire(storedLink, string, time.Duration) error   { return errUnsupported }
 
 func bindDevice(*net.Dialer, string) {}
 

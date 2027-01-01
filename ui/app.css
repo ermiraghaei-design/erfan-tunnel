@@ -188,7 +188,8 @@ progress::-webkit-progress-value{background:var(--mint)}
 .scoreChart{display:flex;align-items:center;gap:10px}
 .scoreChart b{min-width:34px;text-align:left}
 .compareRow.partial progress::-webkit-progress-value{background:#f2c56a}
-.compareRow.failed small{color:var(--red)}
+.compareRow .testReason{margin:4px 0 0;font-size:.83rem;color:var(--gray)}
+.compareRow.failed small,.compareRow.failed .testReason{color:var(--red)}
 .compareRow.running{color:var(--mint)}
 .compareRow.running progress::-webkit-progress-bar{background:linear-gradient(90deg,#223344,#3a7a78,#223344);background-size:200% 100%;animation:bench-pulse 1.5s linear infinite}
 @keyframes bench-pulse{to{background-position:200% 0}}

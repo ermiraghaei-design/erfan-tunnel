@@ -163,6 +163,9 @@ func (t *tlsForward) outbound(ctx context.Context) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: 6 * time.Second}
 	raw, err := dialer.DialContext(ctx, "tcp", t.address)
 	if err != nil {
+		if t.testOnly {
+			return nil, &benchmarkError{"اتصال TCP به پورت آزمایشی", err}
+		}
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
@@ -170,8 +173,10 @@ func (t *tlsForward) outbound(ctx context.Context) (net.Conn, error) {
 	deadline, _ := ctx.Deadline()
 	raw.SetDeadline(deadline)
 	var c net.Conn = raw
+	phase := "دست‌دهی TLS پس از اتصال TCP"
 	switch {
 	case t.ssh():
+		phase = "دست‌دهی SSH پس از اتصال TCP"
 		c, err = t.sshStream(raw, false)
 	case !t.plain():
 		client := tls.Client(raw, t.identity)
@@ -179,13 +184,21 @@ func (t *tlsForward) outbound(ctx context.Context) (net.Conn, error) {
 		c = client
 	}
 	if err == nil && t.web() {
+		phase = "تأیید درخواست HTTP CONNECT"
+		if t.kind == ws || t.kind == wss {
+			phase = "ارتقای اتصال HTTP به WebSocket"
+		}
 		c, err = t.webClient(c)
 	}
 	if err == nil {
+		phase = "تأیید هویت مسیر آزمایشی"
 		err = t.authenticate(c, false)
 	}
 	if err != nil {
 		raw.Close()
+		if t.testOnly {
+			return nil, &benchmarkError{phase, err}
+		}
 		return nil, err
 	}
 	raw.SetDeadline(time.Time{})
@@ -210,8 +223,11 @@ func (t *tlsForward) webClient(raw net.Conn) (net.Conn, error) {
 	}
 	reader := bufio.NewReader(io.LimitReader(raw, 8192))
 	r, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
-	if err != nil || r.StatusCode != 200 {
-		return nil, errors.New("CONNECT rejected")
+	if err != nil {
+		return nil, err
+	}
+	if r.StatusCode != 200 {
+		return nil, fmt.Errorf("CONNECT rejected with HTTP %d", r.StatusCode)
 	}
 	if reader.Buffered() != 0 {
 		return &bufferedConn{Conn: raw, reader: reader}, nil

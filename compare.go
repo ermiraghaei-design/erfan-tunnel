@@ -84,7 +84,7 @@ func (n *node) testHandler(w http.ResponseWriter, r *http.Request, op, session s
 		fail(w, 409, "آزمایش در جریان است.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.cancel = cancel
 	t.report = report{Server: peer.ID, Started: time.Now().Unix(), Running: true}
 	for _, kind := range testKinds {
@@ -143,11 +143,16 @@ func (n *node) runTests(ctx context.Context, s serverRecord, session, password s
 		l := link{Kind: kind, Host: s.Host, Source: n.c.IP}
 		if (l.isLocal() || kind == tlsIPv4) && !publicIPv4(s.Host) || l.isLocal() && !publicIPv4(n.c.IP) || kind == tlsIPv6 && (!publicIPv6(s.Host) || !publicIPv6(n.c.IP)) {
 			row.Status = "unavailable"
-			row.Reason = "این سرور آدرس مناسب این روش را ندارد."
+			row.Reason = "آدرس عمومی مناسب این روش در هر دو سمت لازم است."
+			if kind == tlsIPv6 && !publicIPv6(n.c.IP) {
+				row.Reason = "پنل ایران با آدرس عمومی IPv6 تنظیم نشده است."
+			} else if kind == tlsIPv6 {
+				row.Reason = "سرور مقابل با آدرس عمومی IPv6 ثبت نشده است."
+			}
 			t.set(i, row)
 			continue
 		}
-		limit, done := context.WithTimeout(ctx, 13*time.Second)
+		limit, done := context.WithTimeout(ctx, benchmarkMethodTimeout)
 		err = runSample(limit, conn, s.prefix(), l, &row)
 		done()
 		if ctx.Err() != nil {
@@ -163,6 +168,10 @@ func (n *node) runTests(ctx context.Context, s serverRecord, session, password s
 			}
 			if row.Success > 0 {
 				row.Reason = "اندازه‌گیری سرعت کامل نشد."
+			}
+			var phase *benchmarkError
+			if errors.As(err, &phase) {
+				row.Reason = phase.Error()
 			}
 		}
 		row.finish()

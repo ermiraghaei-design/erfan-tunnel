@@ -21,5 +21,5 @@ sudo ip -n et-test -6 addr add 2001:db8::2/64 dev et-peer nodad
 sudo ip -n et-test link set et-peer up
 sudo ip netns exec et-test env ERFAN_NETNS_TEST=yes ./dist/check -test.v -test.run '^TestKernelPair$' -test.timeout 90s
 sudo ip netns exec et-test env ERFAN_NETNS_TEST=yes ./dist/check -test.v -test.run '^TestLocalPair$' -test.timeout 90s
-sudo ip netns exec et-test env ERFAN_NETNS_TEST=yes ./dist/check -test.v -test.run '^TestPacketBenchmark$' -test.timeout 90s
+sudo ip netns exec et-test env ERFAN_NETNS_TEST=yes ./dist/check -test.v -test.run '^Test(Packet|ReverseWire)Benchmark$' -test.timeout 90s
 sudo systemctl stop erfan-tunnel

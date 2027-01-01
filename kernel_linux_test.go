@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,7 +25,7 @@ func TestPacketBenchmark(t *testing.T) {
 	for _, kind := range []string{ipip, nestedIP, sit, gre, gre6} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
+			t.Cleanup(cancel)
 			l := link{Kind: kind, Source: "192.0.2.2", Host: "192.0.2.1"}
 			guard, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(l.Source)})
 			if err != nil {
@@ -39,34 +40,82 @@ func TestPacketBenchmark(t *testing.T) {
 			}
 			defer p.close()
 
-			peer := exec.CommandContext(ctx, "ip", "netns", "exec", "et-abroad", "./dist/erfan-tunnel-linux-amd64", "benchmark-peer")
-			in, err := peer.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			out, err := peer.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			peer.Stderr = os.Stderr
-			if err := peer.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer peer.Wait()
-			defer in.Close()
 			req := benchmarkRequest{Kind: kind, Source: l.Host, Host: l.Source, Port: l.Port, Token: nonce}
-			if err := json.NewEncoder(in).Encode(req); err != nil {
-				t.Fatal(err)
-			}
-			var ready benchmarkReady
-			if err := json.NewDecoder(out).Decode(&ready); err != nil || ready.Error != "" {
-				t.Fatalf("peer setup: %v %s", err, ready.Error)
-			}
+			launchBenchmarkPeer(t, ctx, req)
 			var row resultRow
 			if err := p.measure(ctx, &row); err != nil || row.Success != sampleCount || row.Mbps <= 0 {
 				t.Fatalf("packet benchmark: %+v, %v", row, err)
 			}
 		})
+	}
+}
+
+func launchBenchmarkPeer(t *testing.T, ctx context.Context, req benchmarkRequest) (*json.Encoder, benchmarkReady) {
+	t.Helper()
+	peer := exec.CommandContext(ctx, "ip", "netns", "exec", "et-abroad", "./dist/erfan-tunnel-linux-amd64", "benchmark-peer")
+	in, err := peer.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := peer.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.Stderr = os.Stderr
+	if err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		in.Close()
+		if err := peer.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	input := json.NewEncoder(in)
+	if err := input.Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	var ready benchmarkReady
+	if err := json.NewDecoder(out).Decode(&ready); err != nil || ready.Error != "" {
+		t.Fatalf("peer setup: %v %s", err, ready.Error)
+	}
+	return input, ready
+}
+
+func TestReverseWireBenchmark(t *testing.T) {
+	if os.Getenv("ERFAN_NETNS_TEST") != "yes" {
+		t.Skip("requires scripts/smoke.sh")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), benchmarkMethodTimeout)
+	t.Cleanup(cancel)
+	const local, remote = "192.0.2.2", "192.0.2.1"
+	nonce := random(32)
+	id := hex.EncodeToString(random(6))
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	temporaryPeer, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := benchmarkEndpoint{role: "iran"}
+	t.Cleanup(e.close)
+	req := benchmarkRequest{Kind: reverseWG, Host: remote, ID: id, Slot: 43, PeerKey: temporaryPeer.PublicKey().String()}
+	if err = e.setupWG(req, key); err != nil {
+		t.Fatal(err)
+	}
+	req.Host, req.Source, req.Port, req.PeerKey, req.Token = local, remote, e.port, key.PublicKey().String(), nonce
+	input, ready := launchBenchmarkPeer(t, ctx, req)
+	if err = updateWirePeer(*e.wire, ready.PeerKey); err != nil {
+		t.Fatal(err)
+	}
+	if err = input.Encode(true); err != nil {
+		t.Fatal(err)
+	}
+	var row resultRow
+	if err = e.measureWire(ctx, ready.Port, nonce, &row); err != nil || row.Success != sampleCount || row.Mbps <= 0 {
+		t.Fatalf("reverse WireGuard benchmark: %+v, %v", row, err)
 	}
 }
 

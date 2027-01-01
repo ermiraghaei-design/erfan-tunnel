@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -197,6 +198,10 @@ func down(l storedLink) error {
 	return netlink.LinkDel(iface)
 }
 func up(s storedLink, role string) error {
+	return upWire(s, role, 25*time.Second)
+}
+
+func upWire(s storedLink, role string, keepalive time.Duration) error {
 	priv, err := wgtypes.ParseKey(s.PrivateKey)
 	if err != nil {
 		return err
@@ -248,8 +253,7 @@ func up(s storedLink, role string) error {
 	p := wgtypes.PeerConfig{PublicKey: peer, ReplaceAllowedIPs: true, AllowedIPs: []net.IPNet{*allowed}}
 	cfg := wgtypes.Config{PrivateKey: &priv, ReplacePeers: true}
 	if s.initiates(role) {
-		keep := 25 * time.Second
-		p.PersistentKeepaliveInterval = &keep
+		p.PersistentKeepaliveInterval = &keepalive
 		p.Endpoint = &net.UDPAddr{IP: net.ParseIP(s.Host), Port: s.Port}
 	} else {
 		cfg.ListenPort = &s.Port
@@ -308,4 +312,43 @@ func updateWirePeer(s storedLink, key string) error {
 	_, remote := s.ips("iran")
 	_, ip, _ := net.ParseCIDR(remote + "/32")
 	return wc.ConfigureDevice(s.dev(), wgtypes.Config{ReplacePeers: true, Peers: []wgtypes.PeerConfig{{PublicKey: pub, AllowedIPs: []net.IPNet{*ip}}}})
+}
+
+func startWireHandshake(s storedLink) error {
+	wc, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer wc.Close()
+	pub, err := wgtypes.ParseKey(s.PeerKey)
+	if err != nil {
+		return err
+	}
+	keep := 2 * time.Second
+	peer := wgtypes.PeerConfig{PublicKey: pub, UpdateOnly: true, PersistentKeepaliveInterval: &keep}
+	return wc.ConfigureDevice(s.dev(), wgtypes.Config{Peers: []wgtypes.PeerConfig{peer}})
+}
+
+func awaitWireHandshake(ctx context.Context, id string) error {
+	wc, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer wc.Close()
+	ticker := time.NewTicker(120 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		d, err := wc.Device(id)
+		if err != nil {
+			return err
+		}
+		if len(d.Peers) == 1 && !d.Peers[0].LastHandshakeTime.IsZero() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }

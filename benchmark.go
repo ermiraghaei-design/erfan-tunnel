@@ -20,6 +20,23 @@ import (
 
 var errUnsupported = errors.New("test peer not supported")
 
+const benchmarkMethodTimeout = 16 * time.Second
+
+type benchmarkError struct {
+	phase string
+	err   error
+}
+
+func (e *benchmarkError) Error() string {
+	var timeout net.Error
+	if errors.Is(e.err, context.DeadlineExceeded) || errors.As(e.err, &timeout) && timeout.Timeout() {
+		return e.phase + " · مهلت تمام شد."
+	}
+	return e.phase + " · ناموفق بود."
+}
+
+func (e *benchmarkError) Unwrap() error { return e.err }
+
 // Each run owns a short-lived SSH session and a pair of disposable endpoints.
 // The helper has no access to the panel's link registry or forwarded ports.
 type benchmarkRequest struct {
@@ -95,7 +112,13 @@ func (e *benchmarkEndpoint) setupWG(req benchmarkRequest, private wgtypes.Key) e
 	if !validID.MatchString(s.ID) || s.Slot < 0 || s.Slot >= 16384 {
 		return errUnsupported
 	}
-	if err := up(s, e.role); err != nil {
+	keepalive := 2 * time.Second
+	if s.Kind == reverseWG {
+		// In reverse mode the peer waits for the panel to install its public
+		// key before sending the first handshake.
+		keepalive = 0
+	}
+	if err := upWire(s, e.role, keepalive); err != nil {
 		return err
 	}
 	e.wire = &s
@@ -115,7 +138,8 @@ func benchmarkPeer() error {
 	}
 	var req benchmarkRequest
 	input := bufio.NewReader(io.LimitReader(os.Stdin, 16384))
-	if err := json.NewDecoder(input).Decode(&req); err != nil {
+	decoder := json.NewDecoder(input)
+	if err := decoder.Decode(&req); err != nil {
 		return err
 	}
 	l := link{Kind: req.Kind, Host: req.Host, Source: req.Source, Port: req.Port}
@@ -181,7 +205,19 @@ func benchmarkPeer() error {
 	if reply.Error != "" {
 		return nil
 	}
-	go func() { io.Copy(io.Discard, input); cancel() }()
+	go func() {
+		defer cancel()
+		if l.Kind == reverseWG {
+			var ready bool
+			if err := decoder.Decode(&ready); err != nil || !ready {
+				return
+			}
+			if err := startWireHandshake(*e.wire); err != nil {
+				return
+			}
+		}
+		io.Copy(io.Discard, input)
+	}()
 	<-ctx.Done()
 	return nil
 }
@@ -289,10 +325,13 @@ func runSample(ctx context.Context, conn *ssh.Client, prefix string, l link, row
 	}
 	var ready benchmarkReady
 	if err = json.NewDecoder(io.LimitReader(output, 8192)).Decode(&ready); err != nil {
+		if ctx.Err() != nil {
+			return &benchmarkError{"پاسخ راه‌اندازی آزمون از مقصد", ctx.Err()}
+		}
 		return errUnsupported
 	}
 	if ready.Error != "" {
-		return errors.New(ready.Error)
+		return &benchmarkError{"راه‌اندازی مسیر آزمایشی در مقصد", errors.New(ready.Error)}
 	}
 	switch {
 	case l.stream():
@@ -310,52 +349,80 @@ func runSample(ctx context.Context, conn *ssh.Client, prefix string, l link, row
 			if err = updateWirePeer(*e.wire, ready.PeerKey); err != nil {
 				return err
 			}
+			if err = json.NewEncoder(input).Encode(true); err != nil {
+				return &benchmarkError{"اعلام آمادگی به سرور خارج", err}
+			}
 		} else {
 			if err = e.setupWG(benchmarkRequest{Kind: l.Kind, ID: req.ID, Host: l.Host, Port: ready.WirePort, Slot: req.Slot, PeerKey: ready.PeerKey}, key); err != nil {
 				return err
 			}
 		}
-		a, b := e.wire.ips("iran")
-		dial := net.Dialer{LocalAddr: &net.UDPAddr{IP: net.ParseIP(a)}}
-		bindDevice(&dial, e.wire.dev())
-		c, err := dial.DialContext(ctx, "udp4", net.JoinHostPort(b, fmt.Sprint(ready.Port)))
-		if err != nil {
-			return err
-		}
-		defer c.Close()
-		return measureDatagrams(ctx, c, req.Token, row)
+		return e.measureWire(ctx, ready.Port, req.Token, row)
 	}
+}
+
+func (e *benchmarkEndpoint) measureWire(ctx context.Context, port int, nonce []byte, row *resultRow) error {
+	handshake, done := context.WithTimeout(ctx, 6*time.Second)
+	err := awaitWireHandshake(handshake, e.wire.dev())
+	done()
+	if err != nil {
+		return &benchmarkError{"دست‌دهی WireGuard روی پورت UDP آزمایشی", err}
+	}
+	a, b := e.wire.ips("iran")
+	dial := net.Dialer{LocalAddr: &net.UDPAddr{IP: net.ParseIP(a)}}
+	bindDevice(&dial, e.wire.dev())
+	c, err := dial.DialContext(ctx, "udp4", net.JoinHostPort(b, fmt.Sprint(port)))
+	if err != nil {
+		return &benchmarkError{"باز کردن سوکت آزمایشی داخل WireGuard", err}
+	}
+	defer c.Close()
+	return measureDatagrams(ctx, c, nonce, row)
 }
 
 func sampleStream(ctx context.Context, t *tlsForward, row *resultRow) error {
 	c, err := t.dial(ctx, 0)
 	if err != nil {
+		var phase *benchmarkError
+		if errors.As(err, &phase) {
+			return err
+		}
+		if t.reverse() {
+			return &benchmarkError{"دریافت اتصال معکوس تأییدشده از سرور خارج", err}
+		}
 		return err
 	}
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	c.SetDeadline(time.Now().Add(7 * time.Second))
+	c.SetDeadline(time.Now().Add(3 * time.Second))
 	var ready [1]byte
-	if _, err = io.ReadFull(c, ready[:]); err != nil || ready[0] != 1 {
-		return errUnsupported
+	if _, err = io.ReadFull(c, ready[:]); err != nil {
+		return &benchmarkError{"دریافت پاسخ اولیه از مسیر آزمایشی", err}
+	}
+	if ready[0] != 1 {
+		return &benchmarkError{"اعتبارسنجی پاسخ اولیه", errUnsupported}
 	}
 	for i := 0; i < sampleCount+1; i++ {
 		size := 1024
+		phase := "تبادل بستهٔ آزمایشی"
+		timeout := 2 * time.Second
 		if i == sampleCount {
 			size = 65536
+			phase = "انتقال ۶۴ کیلوبایت برای سنجش سرعت"
+			timeout = 7 * time.Second
 		}
+		c.SetDeadline(time.Now().Add(timeout))
 		b := random(size)
 		reply := make([]byte, size)
 		start := time.Now()
 		if _, err = c.Write(b); err != nil {
-			return err
+			return &benchmarkError{phase, err}
 		}
 		if _, err = io.ReadFull(c, reply); err != nil {
-			return err
+			return &benchmarkError{phase, err}
 		}
 		if !bytes.Equal(b, reply) {
-			return errUnsupported
+			return &benchmarkError{"اعتبارسنجی دادهٔ برگشتی", errUnsupported}
 		}
 		if i == sampleCount {
 			row.Mbps = float64(size) * 16 / time.Since(start).Seconds() / 1e6
@@ -384,7 +451,7 @@ func measureDatagrams(ctx context.Context, c net.Conn, secret []byte, row *resul
 		}
 	}
 	if row.Success == 0 {
-		return errors.New("no reply")
+		return &benchmarkError{"دریافت بستهٔ آزمایشی از داخل تونل UDP", context.DeadlineExceeded}
 	}
 	start := time.Now()
 	for i := 0; i < 48; i++ {

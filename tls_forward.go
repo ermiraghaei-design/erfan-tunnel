@@ -364,6 +364,9 @@ func (t *tlsForward) receive(ctx context.Context, c net.Conn, panelPort int) {
 	if t.reverse() {
 		wait = 45 * time.Second
 	}
+	if t.testOnly {
+		wait = benchmarkMethodTimeout
+	}
 	c.SetDeadline(time.Now().Add(wait))
 	var header [2]byte
 	if _, err := io.ReadFull(c, header[:]); err != nil {

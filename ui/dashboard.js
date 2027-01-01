@@ -157,6 +157,11 @@ function updateBenchForm(){
 $('benchServer').onchange=()=>{ $('benchSecret').value='';updateBenchForm(); };
 const testStatus={waiting:'در صف',running:'در حال تست',ok:'موفق',partial:'ناپایدار',failed:'ناموفق',unavailable:'غیرقابل اجرا',cancelled:'متوقف'};
 const methodName=kind=>localKinds[kind] || streamKinds[kind] || (kind==='wireguard-reverse'?'WireGuard معکوس':'WireGuard مستقیم');
+function compareScores(a,b){
+  if(a.score!==b.score)return b.score-a.score;
+  if(a.score>0)return a.rtt-b.rtt;
+  return Number(b.status==='failed')-Number(a.status==='failed');
+}
 function showReport(report){
   lastReport=report;
   updateBenchForm();
@@ -173,10 +178,11 @@ function showReport(report){
   const active=rows.find(r=>r.status==='running');
   const address=findServer(report.server)?.host || '';
   $('compareStatus').textContent=displayIP(address)+' · '+fa(done)+' از '+fa(rows.length)+' روش · '+(report.running?(active?methodName(active.kind):'در حال اتصال به سرور'):'شروع تست '+new Date(report.started*1000).toLocaleTimeString('fa-IR'));
-  const best=rows.filter(r=>r.success>0).sort((a,b)=>b.score-a.score || a.rtt-b.rtt)[0];
+  const ranked=[...rows].sort(compareScores);
+  const best=ranked.find(r=>r.success>0);
   visible($('winner'),!!best);
   if(best)$('winner').textContent=(report.running?'بهترین تا این لحظه':'بالاترین امتیاز')+' · '+methodName(best.kind)+' · '+fa(best.score)+' از ۱۰۰';
-  $('compareRows').replaceChildren(...rows.map(r=>{
+  $('compareRows').replaceChildren(...(report.running?rows:ranked).map(r=>{
     const item=element('div','','compareRow '+r.status);
     const top=element('div','','bar');
     top.append(element('strong',methodName(r.kind)),element('small',testStatus[r.status]));
@@ -186,8 +192,12 @@ function showReport(report){
     bar.value=r.score;
     bar.setAttribute('aria-label',methodName(r.kind));
     chart.append(bar,element('b',r.status==='unavailable'||r.status==='waiting'||r.status==='running'||r.status==='cancelled'?'—':fa(r.score)));
-    const detail=r.success?fa(r.success)+' از ۵ پاسخ · '+fa(Math.round(r.rtt))+' ms · '+(r.mbps?fa(Math.round(r.mbps*10)/10)+' Mbps':'سرعت نامشخص'):r.reason||'';
-    item.append(top,chart,element('small',detail));
+    item.append(top,chart);
+    if(r.success){
+      const detail=fa(r.success)+' از ۵ پاسخ · '+fa(Math.round(r.rtt))+' ms · '+(r.mbps?fa(Math.round(r.mbps*10)/10)+' Mbps':'سرعت نامشخص');
+      item.append(element('small',detail));
+    }
+    if(r.reason)item.append(element('p',r.reason,'testReason'));
     return item;
   }));
   clearTimeout(poll);
